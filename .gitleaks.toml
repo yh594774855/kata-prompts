@@ -1,0 +1,47 @@
+# kata-prompts: default gitleaks rules + project rules (mirrors src/sensitive.mjs)
+title = "kata-prompts"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "kp-ipv4"
+description = "IPv4 address (servers must be variables)"
+regex = '''\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b'''
+[rules.allowlist]
+regexes = ['''^127\.''', '''^0\.0\.0\.0$''', '''^192\.0\.2\.''', '''^198\.51\.100\.''', '''^203\.0\.113\.''']
+
+[[rules]]
+id = "kp-cn-mobile"
+description = "Mainland China mobile number"
+regex = '''(?:^|[^\d])(?:\+?86[- ]?)?1[3-9]\d{9}(?:[^\d]|$)'''
+
+[[rules]]
+id = "kp-hk-mobile"
+description = "Hong Kong mobile number"
+regex = '''\+852[- ]?\d{4}[- ]?\d{4}'''
+
+[[rules]]
+id = "kp-email"
+description = "Email address"
+regex = '''[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'''
+[rules.allowlist]
+regexes = ['''@example\.(com|org)$''', '''noreply@github\.com''', '''@users\.noreply\.github\.com''']
+
+[[rules]]
+id = "kp-uuid"
+description = "UUID-shaped id (vault items, tasks)"
+regex = '''\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b'''
+
+[[rules]]
+id = "kp-abs-path"
+description = "Absolute private path"
+regex = '''(?:/workspace/|/root/|/home/[a-z_][a-z0-9_-]*/)'''
+
+[[rules]]
+id = "kp-key-prefix"
+description = "API key prefixes"
+regex = '''\b(?:sk-[A-Za-z0-9_-]{16,}|pchat_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,})'''
+
+[allowlist]
+description = "lockfiles, tests that intentionally contain samples, the scanner itself"
+paths = ['''package-lock\.json''', '''test/.*''', '''src/sensitive\.mjs''', '''\.gitleaks\.toml''', '''SECURITY\.md''']

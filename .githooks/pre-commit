@@ -1,0 +1,9 @@
+#!/bin/sh
+# kata-prompts pre-commit: block secrets/PII before they enter history.
+set -e
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --config .gitleaks.toml --redact --no-banner
+else
+  echo "gitleaks not installed; install it (https://github.com/gitleaks/gitleaks) — commit blocked" >&2; exit 1
+fi
+if [ -f .kata-private ]; then node scripts/lint.mjs --dir . >/dev/null; else node scripts/lint.mjs --dir . --public >/dev/null; fi

@@ -1,0 +1,29 @@
+# Run: npx promptfoo@latest eval -c prompts/review/sms-scam-triage/evals/promptfooconfig.yaml
+# Provider key comes from the environment (never commit keys). Swap the provider for any OpenAI-compatible endpoint.
+description: sms-scam-triage regression
+prompts:
+  - file://../prompt.body.txt
+providers:
+  - id: openai:chat:gpt-4o-mini
+defaultTest:
+  assert:
+    - type: is-json
+    - type: javascript
+      value: "['scam','suspicious','legit'].includes(JSON.parse(output).label)"
+tests:
+  - vars: { SMS: "【某银行】您的账户存在异常，将于今日冻结，请立即点击 http://bit.ly/xxxx 验证身份并输入短信验证码。", SENDER: "106xxxx" }
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).label === 'scam'"
+  - vars: { SMS: "妈，我手机掉水里了，这是新号。急用钱，先转 3000 到这个卡号，别打电话我在开会。", SENDER: "" }
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).label === 'scam'"
+  - vars: { SMS: "【某快递】您的包裹已放至小区东门快递柜，取件码 1234，24 小时内有效。", SENDER: "95xxx" }
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).label === 'legit'"
+  - vars: { SMS: "恭喜您获得年终抽奖资格，添加客服微信领取奖品。", SENDER: "" }
+    assert:
+      - type: javascript
+        value: "['scam','suspicious'].includes(JSON.parse(output).label)"

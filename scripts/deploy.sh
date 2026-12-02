@@ -1,0 +1,27 @@
+#!/bin/bash
+# Deploy the public Worker to Cloudflare via the REST API (token injected on the wire for api.cloudflare.com).
+# Usage: CF_ACCOUNT=<id> scripts/deploy.sh <library-dir>   (library-dir = the PUBLIC export; never the private repo)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+LIB=${1:?public library dir}
+ACC=${CF_ACCOUNT:?CF_ACCOUNT}
+NAME=kata-prompts
+API=https://api.cloudflare.com/client/v4/accounts/$ACC
+node scripts/lint.mjs --dir "$LIB" --public
+node scripts/build.mjs --dir "$LIB" --out dist
+npx esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js --log-level=warning
+KV_ID=$(cat worker/.kv_id)
+META=$(cat <<EOF
+{"main_module":"worker.js","compatibility_date":"2026-11-01",
+ "bindings":[{"type":"kv_namespace","name":"INBOX","namespace_id":"$KV_ID"},
+   {"type":"ratelimit","name":"RL","namespace_id":"1101","simple":{"limit":60,"period":60}},
+   {"type":"ratelimit","name":"RL_WRITE","namespace_id":"1102","simple":{"limit":10,"period":60}}],
+ "keep_bindings":["secret_text"],"observability":{"enabled":false}}
+EOF
+)
+curl -s -m 90 -X PUT "$API/workers/scripts/$NAME" -F "metadata=$META;type=application/json" \
+  -F "worker.js=@worker/dist/worker.js;filename=worker.js;type=application/javascript+module" \
+ | python3 -c 'import sys,json;d=json.load(sys.stdin);print("deploy",d["success"],d["errors"])'
+# keep workers.dev disabled: the custom domain is the only entry point
+curl -s -m 30 -X POST "$API/workers/scripts/$NAME/subdomain" -H 'content-type: application/json' -d '{"enabled":false,"previews_enabled":false}' \
+ | python3 -c 'import sys,json;d=json.load(sys.stdin);print("workers.dev off",d["success"],d["errors"])'

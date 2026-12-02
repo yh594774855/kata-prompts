@@ -1,0 +1,30 @@
+{
+  "name": "kata-prompts",
+  "version": "0.1.0",
+  "description": "招式库 · personal prompt library with lessons loop: web + HTTP API + MCP",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test test/render.test.mjs && node scripts/build.mjs --dir test/fixtures/lib --out dist && node --test test/worker.test.mjs",
+    "lint": "node scripts/lint.mjs --dir . --public",
+    "build": "node scripts/build.mjs --dir . --out dist",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "bundle": "node scripts/build.mjs --dir . --out dist && esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js",
+    "bundle:private": "node scripts/build.mjs --dir . --out dist --include-private && esbuild worker/src/index.mjs --bundle --format=esm --platform=neutral --minify --outfile=server/private-worker.js && node scripts/build.mjs --dir test/fixtures/lib --out dist"
+  },
+  "license": "AGPL-3.0-or-later",
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "yaml": "^2.9.1"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": "github:yh594774855/kata-prompts",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

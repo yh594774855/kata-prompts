@@ -1,0 +1,43 @@
+[Unit]
+Description=kata-prompts private library (127.0.0.1 only)
+After=network.target
+
+[Service]
+User=kata
+Group=kata
+WorkingDirectory=/opt/kata-prompts
+EnvironmentFile=/etc/kata-prompts/env
+ExecStart=/usr/local/bin/node /opt/kata-prompts/node-server.mjs
+Restart=on-failure
+RestartSec=5
+# sandbox
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadOnlyPaths=/opt/kata-prompts
+UMask=0077
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

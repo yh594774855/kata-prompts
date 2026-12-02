@@ -1,0 +1,43 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: if [ -f .kata-private ]; then node scripts/lint.mjs --dir .; else node scripts/lint.mjs --dir . --public; fi
+      - run: node scripts/build.mjs --dir . --out dist
+  evals:
+    runs-on: ubuntu-latest
+    needs: test
+    if: ${{ github.event_name == 'pull_request' }}
+    env:
+      OPENAI_API_KEY: ${{ secrets.EVAL_API_KEY }}
+      OPENAI_BASE_URL: ${{ secrets.EVAL_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node scripts/promptfoo-body.mjs .
+      - name: promptfoo (skipped when no eval key is configured)
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then echo "no EVAL_API_KEY secret; skipping"; exit 0; fi
+          for c in $(git ls-files 'prompts/**/evals/promptfooconfig.yaml'); do npx --yes promptfoo@latest eval -c "$c" --no-cache; done
