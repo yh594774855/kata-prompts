@@ -70,7 +70,7 @@ async function api(path,opts){const r=await fetch(path,opts);const d=await r.jso
 function setView(...nodes){app.replaceChildren(...nodes);app.focus();}
 function safeIdPath(id){return id.split('/').map(encodeURIComponent).join('/');}
 
-const ERR_ZH={human_check_failed:'人机验证没通过，请再点一次验证',daily_limit_reached:'今天这台设备的生成次数用完了，明天再来',daily_budget_exhausted:'今天全站的免费额度用完了，明天再来',rate_limited:'太快了，等一分钟再试',idea_length_4_to_2000:'想法写 4 到 2000 个字',model_unavailable:'模型暂时不可用，稍后再试',generate_not_configured:'生成功能还没开'};
+const ERR_ZH={paid_only:'一句话生成现在只对充值用户开放',human_check_failed:'人机验证没通过，请再点一次验证',daily_limit_reached:'今天这台设备的生成次数用完了，明天再来',daily_budget_exhausted:'今天全站的免费额度用完了，明天再来',rate_limited:'太快了，等一分钟再试',idea_length_4_to_2000:'想法写 4 到 2000 个字',model_unavailable:'模型暂时不可用，稍后再试',generate_not_configured:'生成功能还没开'};
 let cfg=null,tsReady=null,tsId=null,tsToken='';
 function loadTurnstile(){if(tsReady)return tsReady;tsReady=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';sc.async=true;sc.onload=()=>res();sc.onerror=()=>rej(new Error('turnstile_load_failed'));document.head.append(sc);});return tsReady;}
 async function genPanel(){

@@ -110,7 +110,11 @@ test('generate: owner token, template fill, budget, public needs human check', a
   assert.equal(calls, 2);
   assert.ok(Number(store.get('gen:' + new Date().toISOString().slice(0, 10))) >= 25);
   const pub = await call({}, { idea: '给小明写一段问候' });
-  assert.equal(pub.status, 403); // no turnstile token / secret
+  assert.equal(pub.status, 402); // public generation is paid-only by default
+  genv.PUBLIC_GEN = 'on';
+  const pub2 = await call({}, { idea: '给小明写一段问候' });
+  assert.equal(pub2.status, 403); // when opened: no turnstile token / secret
+  delete genv.PUBLIC_GEN;
   const bad = await call({ Authorization: 'Bearer ' + 'w'.repeat(40) }, { idea: 'x' });
   assert.equal(bad.status, 400);
   const wrong = await call({ Authorization: 'Bearer ' + 'z'.repeat(40) }, { idea: '给小明写一段问候' });

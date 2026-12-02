@@ -265,6 +265,8 @@ async function doGenerate(req, env, ip, body, owner) {
   const d = today(), gKey = `gen:${d}`, ipKey = `genip:${d}:${ip}`;
   const used = await kvNum(env, gKey);
   if (used >= GEN.hardDailyNeurons) throw new HttpError('daily_budget_exhausted', 429);
+  // 2026-12-02 owner: no free public generation; paid access only (token callers)
+  if (!owner && env.PUBLIC_GEN !== 'on') throw new HttpError('paid_only', 402);
   if (!owner) {
     if (!(await verifyTurnstile(env, body && body.turnstile, ip))) throw new HttpError('human_check_failed', 403);
     if (used >= GEN.publicDailyNeurons) throw new HttpError('daily_budget_exhausted', 429);
