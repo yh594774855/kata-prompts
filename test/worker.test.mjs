@@ -90,3 +90,31 @@ test('READ_TOKEN gates the private deployment', async () => {
   assert.equal((await f({ Authorization: 'Bearer ' + 'x'.repeat(40) })).status, 401);
   assert.equal((await f({ Authorization: 'Bearer ' + 'r'.repeat(40) })).status, 200);
 });
+
+test('generate: owner token, template fill, budget, public needs human check', async () => {
+  const store = new Map();
+  const kv = { get: async (k) => store.get(k) ?? null, put: async (k, v) => { store.set(k, v); }, list: async () => ({ keys: [] }), delete: async (k) => store.delete(k) };
+  let calls = 0;
+  const AI = { run: async (_m, { messages }) => { calls++; const sys = messages[0].content;
+    if (sys.includes('检索员')) return { choices: [{ message: { content: '{"pick":1,"why":"最接近"}' } }], usage: { neurons: 5 } };
+    return { choices: [{ message: { content: '好的 {"variables":{"TOPIC":"<b>小明</b>","NOPE":"x"},"assumptions":["假设A"]}' } }], usage: { neurons: 20 } }; } };
+  const genv = { WRITE_TOKEN: 'w'.repeat(40), INBOX: kv, AI };
+  const call = (h, body) => worker.fetch(new Request('https://x/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.77', ...h }, body: JSON.stringify(body) }), genv);
+  const r = await call({ Authorization: 'Bearer ' + 'w'.repeat(40) }, { idea: '给小明写一段问候' });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.mode, 'template');
+  assert.equal(d.filled.NOPE, undefined);
+  assert.ok(d.prompt.includes('<b>小明</b>'));
+  assert.deepEqual(d.assumptions, ['假设A']);
+  assert.equal(calls, 2);
+  assert.ok(Number(store.get('gen:' + new Date().toISOString().slice(0, 10))) >= 25);
+  const pub = await call({}, { idea: '给小明写一段问候' });
+  assert.equal(pub.status, 403); // no turnstile token / secret
+  const bad = await call({ Authorization: 'Bearer ' + 'w'.repeat(40) }, { idea: 'x' });
+  assert.equal(bad.status, 400);
+  const wrong = await call({ Authorization: 'Bearer ' + 'z'.repeat(40) }, { idea: '给小明写一段问候' });
+  assert.equal(wrong.status, 401);
+  const noai = await worker.fetch(new Request('https://x/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"idea":"abcdef"}' }), {});
+  assert.equal(noai.status, 503);
+});

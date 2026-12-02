@@ -5,6 +5,7 @@
 import DATA from '../../dist/data.mjs';
 import { render, RenderError } from '../../src/render.mjs';
 import { PAGE_HTML, APP_JS, APP_CSS } from './web.mjs';
+import { generate } from './generate.mjs';
 
 const VERSION = '0.1.0';
 const SOURCE_URL = 'https://github.com/yh594774855/kata-prompts';
@@ -17,7 +18,7 @@ const BY_ID = new Map(DATA.prompts.map((p) => [p.id, p]));
 
 // ---------- security helpers ----------
 const SEC_HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -170,6 +171,8 @@ const TOOLS = [
   { name: 'get_prompt', description: 'Get one prompt by id, rendered with the given variables. Returns content, originalContent and missingVariables so you can ask the user and call again.',
     inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 120 }, variables: { type: 'object', additionalProperties: { type: 'string' } } } } },
   { name: 'list_types', description: 'List prompt types with counts.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'generate_prompt', description: 'Turn a one-line idea into a mature prompt: picks the closest library template and fills its variables (or writes one from a fixed skeleton). Needs Authorization: Bearer token.',
+    inputSchema: { type: 'object', properties: { idea: { type: 'string', maxLength: 2000 }, lang: { type: 'string', enum: ['zh', 'en'] } }, required: ['idea'] } },
   { name: 'submit_lesson', description: 'Propose a lesson for a prompt (needs Authorization: Bearer token). Queued for maintainer review; nothing changes until merged.',
     inputSchema: { type: 'object', required: ['id', 'lesson', 'effect'], properties: { id: { type: 'string' }, lesson: { type: 'string', maxLength: 2000 }, from: { type: 'string', maxLength: 300 }, effect: { type: 'string', enum: ['helped', 'hurt', 'noise'] } } } },
   { name: 'record_result', description: 'Record a measured result for a prompt version (needs Authorization: Bearer token).',
@@ -217,6 +220,11 @@ async function mcpCall(msg, req, env, ip) {
           if (!p) return ok(toolText({ error: 'not_found' }, true));
           return ok(toolText({ ...doRender(p, a.variables), title: p.title, lessonsTop: (p.lessons || []).slice(0, 5) }));
         }
+        if (name === 'generate_prompt') {
+          if (!authorized(req, env)) return ok(toolText({ error: 'unauthorized' }, true));
+          const g = await doGenerate(req, env, ip, a, true);
+          return ok({ content: [{ type: 'text', text: g.prompt }], structuredContent: g });
+        }
         if (name === 'submit_lesson' || name === 'record_result') {
           if (!authorized(req, env)) return ok(toolText({ error: 'unauthorized' }, true));
           if (await limited(env, ip, 'write')) return ok(toolText({ error: 'rate_limited' }, true));
@@ -237,6 +245,38 @@ async function mcpCall(msg, req, env, ip) {
 function listTypes() {
   const c = {}; for (const p of DATA.prompts) c[p.type] = (c[p.type] || 0) + 1;
   return { types: TYPES.filter((t) => c[t]).map((t) => ({ type: t, count: c[t] })), total: DATA.prompts.length };
+}
+
+// ---------- generate (idea -> prompt) ----------
+const GEN = { publicDailyNeurons: 6000, hardDailyNeurons: 9500, perIpDaily: 8, ideaMin: 4, ideaMax: 2000 };
+const today = () => new Date().toISOString().slice(0, 10);
+async function kvNum(env, key) { return Number((await env.INBOX.get(key)) || 0); }
+async function verifyTurnstile(env, token, ip) {
+  if (!env.TURNSTILE_SECRET || typeof token !== 'string' || token.length < 10 || token.length > 4096) return false;
+  const fd = new FormData(); fd.append('secret', env.TURNSTILE_SECRET); fd.append('response', token); fd.append('remoteip', ip);
+  try { const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: fd }); const d = await r.json(); return d.success === true && (!d.hostname || d.hostname === 'prompts.5aos.com'); } catch { return false; }
+}
+async function doGenerate(req, env, ip, body, owner) {
+  if (!env.AI || !env.INBOX) throw new HttpError('generate_not_configured', 503);
+  const idea = str(body && body.idea, GEN.ideaMax);
+  if (!idea || idea.trim().length < GEN.ideaMin) throw new HttpError('idea_length_4_to_2000', 400);
+  const lang = body && body.lang === 'en' ? 'en' : 'zh';
+  if (await limited(env, ip, 'write')) throw new HttpError('rate_limited', 429);
+  const d = today(), gKey = `gen:${d}`, ipKey = `genip:${d}:${ip}`;
+  const used = await kvNum(env, gKey);
+  if (used >= GEN.hardDailyNeurons) throw new HttpError('daily_budget_exhausted', 429);
+  if (!owner) {
+    if (!(await verifyTurnstile(env, body && body.turnstile, ip))) throw new HttpError('human_check_failed', 403);
+    if (used >= GEN.publicDailyNeurons) throw new HttpError('daily_budget_exhausted', 429);
+    const n = await kvNum(env, ipKey);
+    if (n >= GEN.perIpDaily) throw new HttpError('daily_limit_reached', 429);
+    await env.INBOX.put(ipKey, String(n + 1), { expirationTtl: 172800 });
+  }
+  let out;
+  try { out = await generate(env, DATA.prompts, { idea: idea.trim(), lang }); }
+  catch { throw new HttpError('model_unavailable', 503); }
+  await env.INBOX.put(gKey, String(used + (out.neurons || 300)), { expirationTtl: 172800 });
+  return out;
 }
 
 // ---------- router ----------
@@ -263,6 +303,7 @@ async function handle(req, env) {
     if (path === '/app.js') return respond(APP_JS, 200, 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
     if (path === '/app.css') return respond(APP_CSS, 200, 'text/css; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
     if (path === '/robots.txt') return respond('User-agent: *\nDisallow: /api/\nDisallow: /mcp\n', 200, 'text/plain; charset=utf-8');
+    if (path === '/config.json') return json({ turnstileSiteKey: env.TURNSTILE_SITEKEY || '', generate: !!env.AI });
     if (path === '/healthz') return json({ ok: true, version: VERSION, prompts: DATA.count });
     if (path === '/source') return respond(null, 302, 'text/plain', { Location: SOURCE_URL });
   }
@@ -312,6 +353,12 @@ async function handle(req, env) {
       if (!r || r.sub !== 'render') return err('not_found', 404);
       const body = await readJson(req);
       try { return json(doRender(BY_ID.get(r.id), body && body.variables)); } catch (e) { return err(e instanceof RenderError ? e.code : 'bad_request', 400); }
+    }
+    if (path === '/api/generate') {
+      const body = await readJson(req);
+      const owner = authorized(req, env);
+      if (!owner && req.headers.get('Authorization')) return err('unauthorized', 401);
+      return json(await doGenerate(req, env, ip, body || {}, owner));
     }
     if (path === '/api/lessons' || path === '/api/results') {
       if (!authorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });

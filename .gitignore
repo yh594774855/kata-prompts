@@ -9,3 +9,4 @@ worker/dist/
 export-report.json
 server/private-worker.js
 prompt.body.txt
+.turnstile_sitekey

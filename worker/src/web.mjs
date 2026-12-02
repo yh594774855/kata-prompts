@@ -28,6 +28,10 @@ export const APP_CSS = `
 *{box-sizing:border-box}
 body{margin:0;font:18px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--fg)}
 header,main,footer{max-width:960px;margin:0 auto;padding:16px 20px}
+.gen{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:24px}
+.gen textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px}
+.ts{margin:10px 0;min-height:65px}
+[hidden]{display:none!important}
 h1{margin:8px 0 0;font-size:28px}h1 a{color:inherit;text-decoration:none}h1 small{font-size:16px;color:var(--mut);font-weight:400}
 .sub{margin:4px 0 0;color:var(--mut)}
 a{color:var(--acc)}
@@ -65,6 +69,36 @@ function el(tag,attrs,...kids){const e=document.createElement(tag);if(attrs)for(
 async function api(path,opts){const r=await fetch(path,opts);const d=await r.json().catch(()=>({error:'bad_response'}));if(!r.ok)throw new Error(d.error||('http_'+r.status));return d;}
 function setView(...nodes){app.replaceChildren(...nodes);app.focus();}
 function safeIdPath(id){return id.split('/').map(encodeURIComponent).join('/');}
+
+const ERR_ZH={human_check_failed:'人机验证没通过，请再点一次验证',daily_limit_reached:'今天这台设备的生成次数用完了，明天再来',daily_budget_exhausted:'今天全站的免费额度用完了，明天再来',rate_limited:'太快了，等一分钟再试',idea_length_4_to_2000:'想法写 4 到 2000 个字',model_unavailable:'模型暂时不可用，稍后再试',generate_not_configured:'生成功能还没开'};
+let cfg=null,tsReady=null,tsId=null,tsToken='';
+function loadTurnstile(){if(tsReady)return tsReady;tsReady=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';sc.async=true;sc.onload=()=>res();sc.onerror=()=>rej(new Error('turnstile_load_failed'));document.head.append(sc);});return tsReady;}
+async function genPanel(){
+  if(!cfg)cfg=await api('/config.json').catch(()=>({}));
+  if(!cfg.generate)return null;
+  const idea=el('textarea',{rows:'3',maxlength:'2000',placeholder:'说一句你想让 AI 做的事，例如：帮我写个脚本每天备份服务器数据库','aria-label':'你的想法'});
+  const ts=el('div',{class:'ts'});
+  const btn=el('button',{type:'button'},'生成提示词');
+  const status=el('p',{class:'status',role:'status'});
+  const meta=el('p',{class:'hint'});
+  const out=el('pre',{class:'out','aria-live':'polite',hidden:''});
+  const assum=el('ul',{class:'hint'});
+  const copy=el('button',{type:'button',class:'ghost',hidden:'',onclick:async()=>{try{await navigator.clipboard.writeText(out.textContent);status.textContent='已复制';}catch{status.textContent='复制失败，请手动选择文本';}}},'一键复制');
+  if(cfg.turnstileSiteKey){loadTurnstile().then(()=>{tsId=window.turnstile.render(ts,{sitekey:cfg.turnstileSiteKey,callback:t=>{tsToken=t;},'expired-callback':()=>{tsToken='';},language:'zh-cn'});}).catch(()=>{status.textContent='人机验证加载失败，刷新再试';});}
+  btn.addEventListener('click',async()=>{
+    const v=idea.value.trim();if(v.length<4){status.textContent='想法写 4 到 2000 个字';return;}
+    if(cfg.turnstileSiteKey&&!tsToken){status.textContent='先完成上面的人机验证';return;}
+    btn.disabled=true;status.textContent='生成中，约 30–60 秒…';
+    try{const r=await api('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idea:v,turnstile:tsToken})});
+      out.textContent=r.prompt;out.hidden=false;copy.hidden=false;
+      meta.textContent=r.template?('套用模板：'+r.template.title+' v'+r.template.version+(r.why?'（'+r.why+'）':'')):'没有合适模板，按通用骨架写成';
+      assum.replaceChildren(...(r.assumptions||[]).map(a=>el('li',null,'假设：'+a)));
+      status.textContent=(r.missingVariables&&r.missingVariables.length)?'还有变量没填：'+r.missingVariables.join('、'):'好了';
+    }catch(e){status.textContent='失败：'+(ERR_ZH[e.message]||e.message);}
+    finally{btn.disabled=false;tsToken='';if(window.turnstile&&tsId!=null)window.turnstile.reset(tsId);}
+  });
+  return el('section',{class:'gen'},el('h2',null,'一句话生成提示词'),idea,ts,el('div',{class:'bar'},btn,copy),status,meta,assum,out);
+}
 let state={q:'',type:'',page:1};
 async function list(){
   const q=el('input',{type:'search',placeholder:'搜索标题、标签、正文…','aria-label':'搜索',value:state.q,maxlength:'100'});
@@ -82,7 +116,8 @@ async function list(){
     el('button',{type:'button',class:'ghost',disabled:state.page<=1?'':null,onclick:()=>{state.page--;list();}},'上一页'),
     el('span',null,'第 '+state.page+' / '+pages+' 页，共 '+d.total+' 条'),
     el('button',{type:'button',class:'ghost',disabled:state.page>=pages?'':null,onclick:()=>{state.page++;list();}},'下一页'));
-  setView(el('div',{class:'bar'},q,sel,go),d.items.length?ul:el('p',null,'没有找到。'),pager);
+  const g=await genPanel().catch(()=>null);
+  setView(...(g?[g]:[]),el('h2',null,'模板库'),el('div',{class:'bar'},q,sel,go),d.items.length?ul:el('p',null,'没有找到。'),pager);
 }
 async function detail(id){
   let p;try{p=await api('/api/prompts/'+safeIdPath(id));}catch(e){setView(el('p',{class:'missing'},'没有这条提示词。'),el('a',{href:'#/'},'返回列表'));return;}

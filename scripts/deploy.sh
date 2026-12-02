@@ -15,7 +15,9 @@ META=$(cat <<EOF
 {"main_module":"worker.js","compatibility_date":"2026-11-01",
  "bindings":[{"type":"kv_namespace","name":"INBOX","namespace_id":"$KV_ID"},
    {"type":"ratelimit","name":"RL","namespace_id":"1101","simple":{"limit":60,"period":60}},
-   {"type":"ratelimit","name":"RL_WRITE","namespace_id":"1102","simple":{"limit":10,"period":60}}],
+   {"type":"ratelimit","name":"RL_WRITE","namespace_id":"1102","simple":{"limit":10,"period":60}},
+   {"type":"ai","name":"AI"},
+   {"type":"plain_text","name":"TURNSTILE_SITEKEY","text":"$(cat worker/.turnstile_sitekey 2>/dev/null || true)"}],
  "keep_bindings":["secret_text"],"observability":{"enabled":false}}
 EOF
 )
