@@ -248,7 +248,7 @@ function listTypes() {
 }
 
 // ---------- generate (idea -> prompt) ----------
-const GEN = { publicDailyNeurons: 6000, hardDailyNeurons: 9500, perIpDaily: 8, ideaMin: 4, ideaMax: 2000 };
+const GEN = { publicDailyNeurons: 6000, hardDailyNeurons: 9500, perIpDaily: 8, topPublicDaily: 40, topOwnerDaily: 300, ideaMin: 4, ideaMax: 2000 };
 const today = () => new Date().toISOString().slice(0, 10);
 async function kvNum(env, key) { return Number((await env.INBOX.get(key)) || 0); }
 async function verifyTurnstile(env, token, ip) {
@@ -272,10 +272,14 @@ async function doGenerate(req, env, ip, body, owner) {
     if (n >= GEN.perIpDaily) throw new HttpError('daily_limit_reached', 429);
     await env.INBOX.put(ipKey, String(n + 1), { expirationTtl: 172800 });
   }
+  // top model (owner's relay) has its own daily cap so the public can't drain the owner's credit; past it, free Workers AI
+  const tKey = `gentop:${d}`, tUsed = await kvNum(env, tKey);
+  const top = tUsed < (owner ? GEN.topOwnerDaily : GEN.topPublicDaily);
   let out;
-  try { out = await generate(env, DATA.prompts, { idea: idea.trim(), lang }); }
+  try { out = await generate(env, DATA.prompts, { idea: idea.trim(), lang, top }); }
   catch { throw new HttpError('model_unavailable', 503); }
-  await env.INBOX.put(gKey, String(used + (out.neurons || 300)), { expirationTtl: 172800 });
+  if (out.model === 'gpt-6.2-sol') await env.INBOX.put(tKey, String(tUsed + 1), { expirationTtl: 172800 });
+  if (out.neurons) await env.INBOX.put(gKey, String(used + out.neurons), { expirationTtl: 172800 });
   return out;
 }
 

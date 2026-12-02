@@ -37,7 +37,26 @@ function extractJson(text) {
   try { return JSON.parse(t.slice(a, b + 1)); } catch { return null; }
 }
 
-async function chat(env, messages, maxTokens) {
+export const TOP_MODEL = 'gpt-6.2-sol';
+// Top model through the owner's own relay Worker (service binding RELAY, token RELAY_TOKEN). Free Workers AI is the fallback.
+async function topChat(env, messages, maxTokens) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 90000);
+  try {
+    const r = await env.RELAY.fetch('https://relay/b/v1/chat/completions', { method: 'POST', signal: ctl.signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${env.RELAY_TOKEN}` },
+      body: JSON.stringify({ model: TOP_MODEL, reasoning_effort: 'low', max_tokens: maxTokens, temperature: 0.3, messages }) });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const text = d?.choices?.[0]?.message?.content || '';
+    return text ? { text: String(text), model: TOP_MODEL, neurons: 0, top: true } : null;
+  } catch { return null; } finally { clearTimeout(t); }
+}
+
+async function chat(env, messages, maxTokens, opts = {}) {
+  if (opts.top && env.RELAY && env.RELAY_TOKEN) {
+    const r = await topChat(env, messages, maxTokens * 2);
+    if (r) return r;
+  }
   let lastErr;
   for (const model of MODELS) {
     try {
@@ -51,7 +70,7 @@ async function chat(env, messages, maxTokens) {
   throw Object.assign(new Error('model_unavailable'), { cause: lastErr });
 }
 
-export async function generate(env, prompts, { idea, lang }) {
+export async function generate(env, prompts, { idea, lang, top = false }) {
   let neurons = 0;
   const cands = candidates(prompts, idea);
   // 1) pick a template (or none)
@@ -71,7 +90,7 @@ export async function generate(env, prompts, { idea, lang }) {
     const w = await chat(env, [
       { role: 'system', content: `你是资深提示词工程师。把用户的想法写成一份可以直接交给 AI 执行的成熟提示词，用${outLang}，严格按给定骨架的各个小节填写，具体、可检查，不要空话，用户没给的事实（真实数字、金额、经历、链接）绝不编造，写成「【待填：要填什么】」，做法上的推断写进 assumptions。只输出 JSON：{"prompt": "完整提示词（Markdown）", "assumptions": ["你做的假设，最多5条"]}` },
       { role: 'user', content: `想法：\n${idea}\n\n骨架：\n${SKELETON}` },
-    ], 1800);
+    ], 1800, { top });
     neurons += w.neurons;
     const j = extractJson(w.text);
     const promptText = j && typeof j.prompt === 'string' ? j.prompt : w.text.trim();
@@ -85,7 +104,7 @@ export async function generate(env, prompts, { idea, lang }) {
   const f = await chat(env, [
     { role: 'system', content: `你是资深提示词工程师。用户选定了一个成熟模板，你的任务是根据用户想法给模板变量写值，用${outLang}。规则：值要具体、可执行；做法类内容（步骤、标准、格式）可以合理补全并记入 assumptions；用户没给的事实（真实数字、金额、经历、日期、链接、人名）绝不编造，写成「【待填：要填什么】」；有默认值且无需改的变量不要给；不要改模板结构。只输出 JSON：{"variables": {"变量名": "值"}, "assumptions": ["最多5条"]}` },
     { role: 'user', content: `想法：\n${idea}\n\n模板：${tpl.id}（${tpl.title}）\n变量：\n${vars}\n\n模板正文（节选，供理解用途）：\n${preview}` },
-  ], 1500);
+  ], 1500, { top });
   neurons += f.neurons;
   const fj = extractJson(f.text) || {};
   const filled = {};
