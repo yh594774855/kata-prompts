@@ -136,7 +136,7 @@ async function inbox(req, env, url) {
   if (req.method === 'GET') {
     const l = await env.INBOX.list({ limit: 100 });
     const items = [];
-    for (const k of l.keys) { const v = await env.INBOX.get(k.name); if (v) items.push({ key: k.name, value: JSON.parse(v) }); }
+    for (const k of l.keys) { if (!/^(lesson|result):/.test(k.name)) continue; const v = await env.INBOX.get(k.name); if (v) items.push({ key: k.name, value: JSON.parse(v) }); }
     return json({ items });
   }
   if (req.method === 'POST') { // delete (DELETE is blocked at the WAF)
@@ -298,6 +298,14 @@ async function handle(req, env) {
   const path = url.pathname;
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
   if (path.length > 300 || url.search.length > 600) return err('uri_too_long', 414);
+  // anti brute force: 5 wrong Bearer tokens from one IP in a day locks that IP out of every token-gated call
+  if (req.headers.get('Authorization') && env.INBOX) {
+    const fk = `authfail:${new Date().toISOString().slice(0, 10)}:${ip}`;
+    const fails = Number((await env.INBOX.get(fk)) || 0);
+    if (fails >= 5) return err('locked_out', 429, { 'Retry-After': '86400' });
+    if (!authorized(req, env) && !adminAuthorized(req, env) && !(env.READ_TOKEN && readAuthorized(req, env)))
+      await env.INBOX.put(fk, String(fails + 1), { expirationTtl: 172800 });
+  }
 
   if (req.method === 'OPTIONS') {
     if (path.startsWith('/api/') ) return respond(null, 204, 'text/plain', CORS_READ);
@@ -309,7 +317,7 @@ async function handle(req, env) {
     if (path === '/app.js') return respond(APP_JS, 200, 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
     if (path === '/app.css') return respond(APP_CSS, 200, 'text/css; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
     if (path === '/robots.txt') return respond('User-agent: *\nDisallow: /api/\nDisallow: /mcp\n', 200, 'text/plain; charset=utf-8');
-    if (path === '/config.json') return json({ turnstileSiteKey: env.TURNSTILE_SITEKEY || '', generate: !!env.AI });
+    if (path === '/config.json') return json({ turnstileSiteKey: env.TURNSTILE_SITEKEY || '', generate: !!env.AI && env.PUBLIC_GEN === 'on' });
     if (path === '/healthz') return json({ ok: true, version: VERSION, prompts: DATA.count });
     if (path === '/source') return respond(null, 302, 'text/plain', { Location: SOURCE_URL });
   }

@@ -48,6 +48,9 @@ test('unauthorized writes rejected', async () => {
   assert.equal((await call('/api/inbox', { headers: { Authorization: 'Bearer ' + env.WRITE_TOKEN } })).status, 401);
   const inbox = await (await call('/api/inbox', { headers: { Authorization: 'Bearer ' + env.ADMIN_TOKEN } })).json();
   assert.equal(inbox.items.length, 1);
+  for (let i = 0; i < 5; i++) await call('/api/lessons', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer bad' + i }, body }, '198.51.100.9');
+  assert.equal((await call('/api/lessons', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.WRITE_TOKEN }, body }, '198.51.100.9')).status, 429); // locked after 5 bad tokens
+  for (const k of [...env.INBOX._m.keys()]) if (k.startsWith('authfail:')) env.INBOX._m.delete(k);
   const m = await (await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'submit_lesson', arguments: { id: 'writing/demo', lesson: 'x', effect: 'hurt' } } })).json();
   assert.equal(m.result.isError, true);
   assert.equal(m.result.structuredContent.error, 'unauthorized');
