@@ -6,7 +6,7 @@
     "test": "test"
   },
   "scripts": {
-    "test": "node --test test/render.test.mjs && node scripts/build.mjs --dir test/fixtures/lib --out dist && node --test test/worker.test.mjs",
+    "test": "node --test test/render.test.mjs && node scripts/build.mjs --dir test/fixtures/lib --out dist && node --test test/worker.test.mjs test/forum.test.mjs",
     "lint": "node scripts/lint.mjs --dir . --public",
     "build": "node scripts/build.mjs --dir . --out dist",
     "prepare": "git config core.hooksPath .githooks || true",

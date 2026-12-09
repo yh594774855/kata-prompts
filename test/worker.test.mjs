@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const { default: worker } = await import('../worker/src/index.mjs');
 const env = { WRITE_TOKEN: 'w'.repeat(40), ADMIN_TOKEN: 'a'.repeat(40), INBOX: mkKV() };
-function mkKV() { const m = new Map(); return { put: async (k, v) => m.set(k, v), get: async (k) => m.get(k) ?? null, delete: async (k) => m.delete(k), list: async () => ({ keys: [...m.keys()].map((name) => ({ name })) }), _m: m }; }
+function mkKV() { const m = new Map(); return { put: async (k, v) => m.set(k, v), get: async (k) => m.get(k) ?? null, delete: async (k) => m.delete(k), list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }), _m: m }; }
 let ipn = 0;
 const call = (path, init = {}, ip) => worker.fetch(new Request('https://prompts.5aos.com' + path, { ...init, headers: { 'CF-Connecting-IP': ip || `10.0.0.${++ipn % 250}`, ...(init.headers || {}) } }), env);
 const rpc = (body, headers = {}) => call('/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });

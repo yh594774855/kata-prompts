@@ -6,6 +6,7 @@ import DATA from '../../dist/data.mjs';
 import { render, RenderError } from '../../src/render.mjs';
 import { PAGE_HTML, APP_JS, APP_CSS } from './web.mjs';
 import { generate } from './generate.mjs';
+import { forum } from './forum.mjs';
 
 const VERSION = '0.1.0';
 const SOURCE_URL = 'https://github.com/yh594774855/kata-prompts';
@@ -134,9 +135,10 @@ async function inbox(req, env, url) {
   if (!adminAuthorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });
   if (!env.INBOX) return err('writes_not_configured', 503);
   if (req.method === 'GET') {
-    const l = await env.INBOX.list({ limit: 100 });
+    const keys = [];
+    for (const prefix of ['lesson:', 'result:']) keys.push(...(await env.INBOX.list({ prefix, limit: 100 })).keys);
     const items = [];
-    for (const k of l.keys) { if (!/^(lesson|result):/.test(k.name)) continue; const v = await env.INBOX.get(k.name); if (v) items.push({ key: k.name, value: JSON.parse(v) }); }
+    for (const k of keys) { if (!/^(lesson|result):/.test(k.name)) continue; const v = await env.INBOX.get(k.name); if (v) items.push({ key: k.name, value: JSON.parse(v) }); }
     return json({ items });
   }
   if (req.method === 'POST') { // delete (DELETE is blocked at the WAF)
@@ -328,6 +330,7 @@ async function handle(req, env) {
   // private deployment: every API/MCP call needs READ_TOKEN (or ADMIN_TOKEN)
   if (env.READ_TOKEN && !readAuthorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });
   if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60', ...(isApi ? CORS_READ : {}) });
+  if (path === '/api/forum' || path.startsWith('/api/forum/')) return forum(req, env, url, ip, { json, err, limited, HttpError });
 
   if (isMcp) {
     if (req.method === 'GET') return err('method_not_allowed', 405, { Allow: 'POST' }); // no SSE stream

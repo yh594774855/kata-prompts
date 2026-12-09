@@ -10,3 +10,4 @@ export-report.json
 server/private-worker.js
 prompt.body.txt
 .turnstile_sitekey
+worker/.forum_kv_id

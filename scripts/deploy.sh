@@ -11,9 +11,12 @@ node scripts/lint.mjs --dir "$LIB" --public
 node scripts/build.mjs --dir "$LIB" --out dist
 npx esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js --log-level=warning
 KV_ID=$(cat worker/.kv_id)
+FORUM_KV=$(cat worker/.forum_kv_id 2>/dev/null || true)
+FORUM_BIND=""
+if [ -n "$FORUM_KV" ]; then FORUM_BIND="{\"type\":\"kv_namespace\",\"name\":\"FORUM\",\"namespace_id\":\"$FORUM_KV\"},"; fi
 META=$(cat <<EOF
 {"main_module":"worker.js","compatibility_date":"2026-11-01",
- "bindings":[{"type":"kv_namespace","name":"INBOX","namespace_id":"$KV_ID"},
+ "bindings":[$FORUM_BIND{"type":"kv_namespace","name":"INBOX","namespace_id":"$KV_ID"},
    {"type":"ratelimit","name":"RL","namespace_id":"1101","simple":{"limit":60,"period":60}},
    {"type":"ratelimit","name":"RL_WRITE","namespace_id":"1102","simple":{"limit":10,"period":60}},
    {"type":"ai","name":"AI"},

@@ -13,7 +13,7 @@ export const PAGE_HTML = `<!doctype html>
 <body>
 <header>
   <h1><a href="#/" id="home">招式库 <small>kata-prompts</small></a></h1>
-  <p class="sub">提示词随复盘升级 · 版本与效果挂钩 · <a href="/source" rel="noopener">源码</a></p>
+  <p class="sub">提示词随复盘升级 · 版本与效果挂钩 · <a href="#/forum">论坛维护</a> · <a href="/source" rel="noopener">源码</a></p>
 </header>
 <main id="app" tabindex="-1"><p>加载中…</p></main>
 <footer>
@@ -58,6 +58,10 @@ pre.out{white-space:pre-wrap;word-break:break-word;background:#fff;border:2px so
 .lessons li.helped{border-color:var(--ok)}.lessons li.hurt{border-color:var(--bad)}
 table{border-collapse:collapse;width:100%;background:#fff}td,th{border:1px solid var(--line);padding:8px;text-align:left}
 .status{min-height:1.6em;color:var(--ok);font-weight:600}
+.hint{color:var(--mut)}
+input.wide{width:100%}
+input[type=password]{font:inherit;padding:12px 14px;border:2px solid var(--line);border-radius:10px;background:#fff;min-height:52px;flex:1 1 240px}
+textarea.ed{min-height:65vh;font:16px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace}
 `;
 
 export const APP_JS = `'use strict';
@@ -98,6 +102,58 @@ async function genPanel(){
     finally{btn.disabled=false;tsToken='';if(window.turnstile&&tsId!=null)window.turnstile.reset(tsId);}
   });
   return el('section',{class:'gen'},el('h2',null,'一句话生成提示词'),idea,ts,el('div',{class:'bar'},btn,copy),status,meta,assum,out);
+}
+const FH={'Content-Type':'application/json','X-Kata':'1'};
+function fapi(path,body){return api('/api/forum'+path,body?{method:'POST',headers:FH,body:JSON.stringify(body),credentials:'same-origin'}:{credentials:'same-origin'});}
+const FERR={wrong_password:'密码不对',locked_out:'错误次数太多，已暂时锁定，过一阵再试',rate_limited:'太快了，等一分钟再试',conflict:'别处已经保存过更新的版本，请刷新页面再改',login_required:'请先输入密码',bad_slug:'地址只能用小写字母、数字和短横线（2 到 60 个）',exists:'这个地址已经有文章了',bad_title:'请填写标题',bad_input:'标题不能为空',forbidden:'请求被拒绝，请刷新页面'};
+const ferr=e=>FERR[e.message]||('出错了：'+e.message);
+const ts=s=>s.slice(0,16).replace('T',' ')+' UTC';
+const backHome=()=>el('p',null,el('a',{href:'#/'},'← 返回模板库'));
+function forumLogin(next){
+  const pw=el('input',{type:'password',autocomplete:'current-password','aria-label':'密码',maxlength:'200',placeholder:'密码'});
+  const st=el('p',{class:'missing',role:'status'});
+  const go=el('button',{type:'button',onclick:async()=>{if(!pw.value)return;go.disabled=true;st.textContent='';try{await fapi('/login',{password:pw.value});pw.value='';next();}catch(e){st.textContent=ferr(e);}finally{go.disabled=false;}}},'进入');
+  pw.addEventListener('keydown',e=>{if(e.key==='Enter')go.click();});
+  setView(backHome(),el('h2',null,'论坛维护'),el('p',null,'这个专栏需要密码才能进入。'),el('div',{class:'bar'},pw,go),st);
+  pw.focus();
+}
+async function forumList(){
+  let d;try{d=await fapi('/docs');}catch(e){if(e.message==='login_required')return forumLogin(forumList);setView(backHome(),el('p',{class:'missing'},ferr(e)));return;}
+  const ul=el('ul',{class:'list'});
+  for(const x of d.items)ul.append(el('li',{class:'item'},el('a',{href:'#/forum/'+encodeURIComponent(x.slug)},el('h3',null,x.title),el('p',null,'v'+x.version+' · 更新 '+ts(x.updated)+' · '+x.size+' 字'))));
+  const t=el('input',{type:'text',placeholder:'新文章标题',maxlength:'120','aria-label':'新文章标题'});
+  const s=el('input',{type:'text',placeholder:'地址，如 v2ex-agent',maxlength:'60','aria-label':'文章地址'});
+  const st=el('p',{class:'missing',role:'status'});
+  const mk=el('button',{type:'button',class:'ghost',onclick:async()=>{const slug=s.value.trim();try{await fapi('/create',{slug,title:t.value.trim(),body:''});location.hash='#/forum/'+encodeURIComponent(slug);}catch(e){st.textContent=ferr(e);}}},'新建');
+  const out=el('button',{type:'button',class:'ghost',onclick:async()=>{await fapi('/logout',{}).catch(()=>{});forumLogin(forumList);}},'退出登录');
+  setView(backHome(),el('h2',null,'论坛维护'),el('p',null,'论坛养号与维护经验提示词。可以直接在网页上改，每次保存都留版本，随时回滚。'),d.items.length?ul:el('p',null,'还没有文章。'),el('h3',null,'新建文章'),el('div',{class:'bar'},t,s,mk),st,el('div',{class:'bar'},out));
+}
+async function forumDoc(slug){
+  let d;try{d=await fapi('/doc?slug='+encodeURIComponent(slug));}catch(e){if(e.message==='login_required')return forumLogin(()=>forumDoc(slug));setView(el('p',null,el('a',{href:'#/forum'},'← 返回专栏')),el('p',{class:'missing'},ferr(e)));return;}
+  let base=d.version,dirty=false;
+  const title=el('input',{type:'text',maxlength:'120','aria-label':'标题',class:'wide'});title.value=d.title;
+  const ta=el('textarea',{class:'ed','aria-label':'正文',maxlength:'200000',spellcheck:'false'});ta.value=d.body;
+  const ver=el('p',{class:'hint'});const showVer=m=>{ver.textContent='当前 v'+m.version+' · 更新 '+ts(m.updated);};showVer(d);
+  const st=el('p',{class:'status',role:'status'});
+  const mark=()=>{dirty=true;st.textContent='有未保存的修改';};ta.addEventListener('input',mark);title.addEventListener('input',mark);
+  const hist=el('ul',{class:'lessons'});
+  const prevT=el('h3',{hidden:''});const pre=el('pre',{class:'out',hidden:''});
+  async function loadHist(){
+    hist.replaceChildren();
+    try{const h=await fapi('/history?slug='+encodeURIComponent(slug));
+      for(const x of h.items){
+        const view=el('button',{type:'button',class:'ghost',onclick:async()=>{try{const o=await fapi('/version?slug='+encodeURIComponent(slug)+'&v='+x.version);prevT.textContent='v'+x.version+' 的内容（只读）';pre.textContent=o.body;prevT.hidden=false;pre.hidden=false;prevT.scrollIntoView();}catch(e){st.textContent=ferr(e);}}},'查看');
+        const rb=el('button',{type:'button',class:'ghost',onclick:async()=>{if(dirty&&!confirm('有未保存的修改，回滚会丢掉它们，继续吗？'))return;if(!confirm('回滚到 v'+x.version+'？回滚也会存成新版本，可以再撤回。'))return;try{await fapi('/rollback',{slug,version:x.version,baseVersion:base});forumDoc(slug);}catch(e){st.textContent=ferr(e);}}},'回滚到这版');
+        hist.append(el('li',null,el('strong',null,'v'+x.version),' '+ts(x.updated)+' · '+x.size+' 字'+(x.note?' · '+x.note:''),el('div',{class:'bar'},view,rb)));}
+      if(!h.items.length)hist.append(el('li',null,'还没有旧版本。'));
+    }catch(e){hist.append(el('li',null,ferr(e)));}
+  }
+  async function doSave(){save.disabled=true;st.textContent='保存中…';try{const m=await fapi('/save',{slug,title:title.value,body:ta.value,baseVersion:base});base=m.version;dirty=false;showVer(m);st.textContent='已保存为 v'+m.version;loadHist();}catch(e){st.textContent=ferr(e);}finally{save.disabled=false;}}
+  const save=el('button',{type:'button',onclick:doSave},'保存');
+  const copy=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await navigator.clipboard.writeText(ta.value);st.textContent='已复制';}catch{st.textContent='复制失败，请手动选择文本';}}},'一键复制');
+  ta.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();doSave();}});
+  setView(el('p',null,el('a',{href:'#/forum'},'← 返回专栏')),el('label',{class:'hint'},'标题'),title,ver,el('div',{class:'bar'},save,copy),st,ta,el('h3',null,'历史版本'),hist,prevT,pre);
+  loadHist();
 }
 let state={q:'',type:'',page:1};
 async function list(){
@@ -155,7 +211,7 @@ async function detail(id){
   setView(...parts);
   if(p.variables.length)doRender();
 }
-function route(){const h=location.hash||'#/';if(h.startsWith('#/p/')){detail(h.slice(4).split('/').map(decodeURIComponent).join('/'));}else list();}
+function route(){const h=location.hash||'#/';if(h==='#/forum'){forumList();}else if(h.startsWith('#/forum/')){forumDoc(decodeURIComponent(h.slice(8)));}else if(h.startsWith('#/p/')){detail(h.slice(4).split('/').map(decodeURIComponent).join('/'));}else list();}
 window.addEventListener('hashchange',route);route();
 })();
 `;
