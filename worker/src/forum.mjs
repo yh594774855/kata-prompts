@@ -51,7 +51,13 @@ const meta = (d) => ({ slug: d.slug, title: d.title, version: d.version, updated
 
 async function getDoc(kv, slug) { const v = await kv.get(`d:${slug}`); return v ? JSON.parse(v) : null; }
 async function putDoc(kv, prev, next) {
-  if (prev) await kv.put(`h:${prev.slug}:${String(prev.version).padStart(6, '0')}`, JSON.stringify(prev));
+  if (prev) {
+    await kv.put(`h:${prev.slug}:${String(prev.version).padStart(6, '0')}`, JSON.stringify(prev));
+    // history index read by key (KV list() lags by up to a minute; a get after put in the same place does not)
+    const idx = JSON.parse((await kv.get(`i:${prev.slug}`)) || '[]');
+    idx.unshift(meta(prev));
+    await kv.put(`i:${prev.slug}`, JSON.stringify(idx.slice(0, 500)));
+  }
   await kv.put(`d:${next.slug}`, JSON.stringify(next));
 }
 async function listAll(kv, prefix) {
@@ -102,6 +108,8 @@ export async function forum(req, env, url, ip, H) {
     if (!SLUG.test(slug)) return H.err('bad_slug', 400);
     if (path === '/doc') { const d = await getDoc(kv, slug); return d ? ok(d) : H.err('not_found', 404); }
     if (path === '/history') {
+      const idx = await kv.get(`i:${slug}`);
+      if (idx) return ok({ items: JSON.parse(idx).slice(0, 200) });
       const items = [];
       for (const k of (await listAll(kv, `h:${slug}:`)).reverse().slice(0, 200)) { const d = JSON.parse((await kv.get(k)) || 'null'); if (d) items.push(meta(d)); }
       return ok({ items });
