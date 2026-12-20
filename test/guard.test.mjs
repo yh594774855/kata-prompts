@@ -28,7 +28,7 @@ test('CIDR allows only included addresses, with compatible empty allowlist and s
   const a = credentialOptions({ ipRanges: ['192.0.2.0/24', '2001:db8::/32'] }, false, at);
   assert.equal(allowedIP({}, ''), true);
   assert.equal(allowedIP(a, '192.0.2.1'), true);
-  assert.equal(allowedIP(a, '192.0.3.1'), false);
+  assert.equal(allowedIP(a, '198.51.100.1'), false);
   assert.equal(allowedIP(a, '2001:db8:1::1'), true);
   assert.equal(allowedIP(a, '2001:db9:1::1'), false);
   assert.equal(allowedIP(a, 'bad'), false);

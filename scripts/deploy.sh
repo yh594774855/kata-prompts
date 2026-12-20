@@ -26,9 +26,9 @@ META=$(cat <<EOF
  "keep_bindings":["secret_text"],"observability":{"enabled":false}}
 EOF
 )
-curl -s -m 90 -X PUT "$API/workers/scripts/$NAME" -F "metadata=$META;type=application/json" \
+curl --fail-with-body -sS -m 90 -X PUT "$API/workers/scripts/$NAME" -F "metadata=$META;type=application/json" \
   -F "worker.js=@worker/dist/worker.js;filename=worker.js;type=application/javascript+module" \
- | python3 -c 'import sys,json;d=json.load(sys.stdin);print("deploy",d["success"],d["errors"])'
+ | python3 -c 'import sys,json;d=json.load(sys.stdin);print("deploy",d["success"],d["errors"]);sys.exit(0 if d["success"] else 1)'
 # keep workers.dev disabled: the custom domain is the only entry point
-curl -s -m 30 -X POST "$API/workers/scripts/$NAME/subdomain" -H 'content-type: application/json' -d '{"enabled":false,"previews_enabled":false}' \
- | python3 -c 'import sys,json;d=json.load(sys.stdin);print("workers.dev off",d["success"],d["errors"])'
+curl --fail-with-body -sS -m 30 -X POST "$API/workers/scripts/$NAME/subdomain" -H 'content-type: application/json' -d '{"enabled":false,"previews_enabled":false}' \
+ | python3 -c 'import sys,json;d=json.load(sys.stdin);print("workers.dev off",d["success"],d["errors"]);sys.exit(0 if d["success"] else 1)'
