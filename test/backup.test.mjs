@@ -67,6 +67,7 @@ test('archive includes stale-list indexed history, template feedback and credent
 test('backup never silently omits absent indexed history or accepts unsupported data', async () => {
   const src = kv({docs:['notes'],'d:notes':OLD,'i:notes':[{version:1}]});
   await assert.rejects(exportBackup(src), /backup_changed_retry/);
+  await assert.rejects(exportBackup(kv({'d:notes':{...OLD,version:0}})), /invalid_backup/);
   const dst = kv();
   await assert.rejects(planImport(dst,{format:'kata-forum-backup-v1',createdAt:ISO,records:{unrecognized:{}},audit:[]}),/invalid_backup/);
   assert.equal(dst.writes,0);

@@ -125,6 +125,7 @@ export async function exportBackup(kv, now = Date.now()) {
     bytes += enc.encode(key + JSON.stringify(out.records[key])).length + 8;
     if (bytes >= MAX_BYTES) refuse('backup_too_large', 413);
   }
+  records(out); // Do not label a snapshot complete if its restoration schema would reject it.
   const str = JSON.stringify(out);
   if (enc.encode(str).length >= MAX_BYTES) refuse('backup_too_large', 413);
   return str;
