@@ -30,7 +30,7 @@ test('owner logs in, seeds docs, mints agents', async () => {
 });
 test('scopes decide which tools exist; spaces hide docs', async () => {
   const t1 = (await rpc(reader.token, 'tools/list')).result.tools.map((t) => t.name);
-  assert.deepEqual(t1.sort(), ['kb_get', 'kb_list', 'kb_search']);
+  assert.deepEqual(t1.sort(), ['kb_get', 'kb_history', 'kb_list', 'kb_search']);
   const t2 = (await rpc(writer.token, 'tools/list')).result.tools.map((t) => t.name);
   assert.ok(t2.includes('kb_write') && t2.includes('kb_propose'));
   const s = await rpc(reader.token, 'tools/call', { name: 'kb_search', arguments: { query: 'plan' } });
