@@ -25,8 +25,10 @@ test('owner logs in, seeds docs, mints agents', async () => {
   assert.match(reader.token, /^kb_[0-9a-f]{8}_/);
   const list = await (await req('/api/forum/agents', { cookie })).json();
   assert.equal(list.items.length, 3);
-  assert.ok(!JSON.stringify(list).includes(reader.token.split('_')[2]), 'secret never listed');
-  assert.ok(![...env.FORUM._m.values()].some((v) => v.includes(reader.token.split('_')[2])), 'secret never stored');
+  const secret = /^kb_[0-9a-f]{8}_([A-Za-z0-9_-]+)$/.exec(reader.token)?.[1];
+  assert.ok(secret && secret.length >= 20);
+  assert.ok(!JSON.stringify(list).includes(secret), 'secret never listed');
+  assert.ok(![...env.FORUM._m.values()].some((v) => v.includes(secret)), 'secret never stored');
 });
 test('scopes decide which tools exist; spaces hide docs', async () => {
   const t1 = (await rpc(reader.token, 'tools/list')).result.tools.map((t) => t.name);
