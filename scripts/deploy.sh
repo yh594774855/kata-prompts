@@ -7,6 +7,7 @@ LIB=${1:?public library dir}
 ACC=${CF_ACCOUNT:?CF_ACCOUNT}
 NAME=kata-prompts
 API=https://api.cloudflare.com/client/v4/accounts/$ACC
+node scripts/predeploy-snapshot.mjs
 node scripts/lint.mjs --dir "$LIB" --public
 node scripts/build.mjs --dir "$LIB" --out dist
 npx esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js --log-level=warning
