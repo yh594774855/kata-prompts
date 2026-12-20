@@ -8,6 +8,8 @@ import { PAGE_HTML, APP_JS, APP_CSS } from './web.mjs';
 import { generate } from './generate.mjs';
 import { forum } from './forum.mjs';
 import { kb } from './kb.mjs';
+import { backupForMaintainer, snapshotBackup } from './backup.mjs';
+import { looksSecret, sha256hex } from './store.mjs';
 
 const VERSION = '0.1.0';
 const SOURCE_URL = 'https://github.com/yh594774855/kata-prompts';
@@ -167,6 +169,36 @@ function validateResult(b) {
   return { id, version, metric, value, note, date: new Date().toISOString().slice(0, 10) };
 }
 
+function validateTemplateFeedback(kind, args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new HttpError('bad_input', 400);
+  if (kind === 'lesson') return validateLesson(args);
+  if (kind === 'result') return validateResult(args);
+  throw new HttpError('bad_input', 400);
+}
+async function fileTemplateFeedback(env, proposal, editedBody) {
+  if (!env.INBOX) throw new HttpError('writes_not_configured', 503);
+  let candidate = proposal.payload;
+  if (editedBody !== undefined) {
+    if (typeof editedBody !== 'string' || editedBody.length > 12000) throw new HttpError('bad_input', 400);
+    try { candidate = JSON.parse(editedBody); } catch { throw new HttpError('invalid_json', 400); }
+  }
+  const payload = validateTemplateFeedback(proposal.kind, candidate);
+  if (payload.id !== proposal.slug) throw new HttpError('bad_input', 400);
+  if (looksSecret(payload.lesson, payload.from, payload.note)) throw new HttpError('looks_like_secret', 400);
+  const timestamp = proposal.key.split(':')[1];
+  // Derive the same inbox key on retry if an earlier approval was interrupted after queueing.
+  const key = `${proposal.kind}:${timestamp}:${(await sha256hex(proposal.key)).slice(0, 8)}`;
+  const previous = await env.INBOX.get(key);
+  if (previous) {
+    const row = JSON.parse(previous);
+    if (row.reviewedProposal !== proposal.key) throw new HttpError('conflict', 409);
+  } else {
+    await env.INBOX.put(key, JSON.stringify({...payload, agent: proposal.agentName, reviewedProposal: proposal.key}),
+      { expirationTtl: 60 * 60 * 24 * 90 });
+  }
+  return { ok: true, queued: key };
+}
+
 // ---------- MCP (stateless JSON-RPC) ----------
 const TOOLS = [
   { name: 'search_prompts', description: 'Search the prompt library. Returns up to 20 summaries per page.',
@@ -302,13 +334,21 @@ async function handle(req, env) {
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
   if (path.length > 300 || url.search.length > 600) return err('uri_too_long', 414);
   // anti brute force: 5 wrong Bearer tokens from one IP in a day locks that IP out of every token-gated call
-  const isKb = path === '/kb/mcp' || path.startsWith('/api/kb/');
+  const isKb = path === '/kb/mcp' || (path.startsWith('/api/kb/') && path !== '/api/kb/backup');
   if (req.headers.get('Authorization') && env.INBOX && !isKb) { // kb.mjs keeps its own lockout for agent credentials
     const fk = `authfail:${new Date().toISOString().slice(0, 10)}:${ip}`;
     const fails = Number((await env.INBOX.get(fk)) || 0);
     if (fails >= 5) return err('locked_out', 429, { 'Retry-After': '86400' });
     if (!authorized(req, env) && !adminAuthorized(req, env) && !(env.READ_TOKEN && readAuthorized(req, env)))
       await env.INBOX.put(fk, String(fails + 1), { expirationTtl: 172800 });
+  }
+
+  if (path === '/api/kb/backup') {
+    if (req.method !== 'GET') return err('method_not_allowed', 405);
+    if (!adminAuthorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });
+    if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60' });
+    if (!env.FORUM) return err('not_found', 404);
+    return backupForMaintainer(env.FORUM, { respond, err });
   }
 
   if (req.method === 'OPTIONS') {
@@ -328,7 +368,7 @@ async function handle(req, env) {
 
   if (isKb && req.method !== 'OPTIONS') {
     if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60' });
-    return kb(req, env, url, ip, { json, err, limited, respond });
+    return kb(req, env, url, ip, { json, err, limited, respond, validateTemplateFeedback });
   }
   const isApi = path.startsWith('/api/');
   const isMcp = path === '/mcp';
@@ -336,7 +376,7 @@ async function handle(req, env) {
   // private deployment: every API/MCP call needs READ_TOKEN (or ADMIN_TOKEN)
   if (env.READ_TOKEN && !readAuthorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });
   if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60', ...(isApi ? CORS_READ : {}) });
-  if (path === '/api/forum' || path.startsWith('/api/forum/')) return forum(req, env, url, ip, { json, err, limited, HttpError, verifyTurnstile });
+  if (path === '/api/forum' || path.startsWith('/api/forum/')) return forum(req, env, url, ip, { json, err, respond, limited, HttpError, verifyTurnstile, fileTemplateFeedback });
 
   if (isMcp) {
     if (req.method === 'GET') return err('method_not_allowed', 405, { Allow: 'POST' }); // no SSE stream
@@ -397,6 +437,9 @@ async function handle(req, env) {
 }
 
 export default {
+  async scheduled(controller, env) {
+    if (env.FORUM) await snapshotBackup(env.FORUM, controller.scheduledTime);
+  },
   async fetch(req, env) {
     try {
       return await handle(req, env);
