@@ -13,7 +13,7 @@ asset_cmd="import * as s from './worker/src/web.mjs';process.stdout.write(JSON.s
 assets=json.loads(subprocess.check_output(['node','--input-type=module','-e',asset_cmd],cwd=repo))
 
 docs=[dict(slug='a-demo',space='kb',title='本地文档',version=2,author='admin',size=99,updated='2026-12-20T12:00:00Z',tags=['走查'])]
-body=dict(docs[0], body='# 见证标题\n新行\n相同行')
+body=dict(docs[0], body='# 见证标题\n新行\n相同行\n\n**粗体见证**')
 old=dict(body,version=1,body='# 见证标题\n旧行\n相同行')
 proposal=dict(key='p:demo',agentName='练习智能体',title='提议标题',slug='a-demo',space='kb',baseVersion=2,created=body['updated'],body='# 见证标题\n建议新增')
 with sync_playwright() as p:
@@ -68,9 +68,10 @@ with sync_playwright() as p:
     page.get_by_text('本地文档').click()
     page.get_by_role('button',name='预览',exact=True).click()
     expect(page.get_by_role('heading',name='见证标题')).to_be_visible()
+    expect(page.locator('.preview strong')).to_have_text('粗体见证')
     page.get_by_role('button',name='对比',exact=True).click()
     expect(page.locator('.diff del')).to_have_text('- 旧行')
-    expect(page.locator('.diff ins')).to_have_text('+ 新行')
+    expect(page.locator('.diff ins').first).to_have_text('+ 新行')
     page.goto('https://kata.invalid/#/forum/~review')
     page.get_by_role('button',name='查看差异／编辑').click()
     expect(page.locator('.diff ins')).to_have_text('+ 建议新增')
@@ -79,7 +80,7 @@ with sync_playwright() as p:
     expect(page.get_by_text('已采纳，a-demo 现在是 v3')).to_be_visible()
     assert state['approval']=='不同的采纳正文'
     page.goto('https://kata.invalid/#/forum/~backup')
-    page.get_by_role('button',name='预览恢复').click()
+    page.get_by_role('button',name='用此快照预览').click()
     expect(page.get_by_text('预览差异（尚未写入）')).to_be_visible()
     assert state['import']==0
     page.get_by_role('button',name='确认导入').click()

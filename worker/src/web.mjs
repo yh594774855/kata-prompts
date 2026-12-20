@@ -82,10 +82,10 @@ nav.tabs a{flex:0 1 auto;justify-content:center;padding:10px 14px;border-radius:
 nav.tabs a:hover{background:var(--accbg)}nav.tabs a.on{background:#9f3618;color:#fff}
 label.chk{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}label.chk input{width:22px;height:22px;accent-color:var(--acc)}
 .tokenbox{margin:14px 0;padding:16px;border-radius:var(--r);border:2px dashed var(--acc);background:var(--accbg)}
-nav.tabs a,header .sub a,.wide-target,input[type=date],input[type=file]{min-height:48px}
+nav.tabs a,header .sub a,.wide-target,input[type=date],input[type=file],input[type=number]{min-height:48px}
 header .sub a,.wide-target{display:inline-flex;align-items:center}
-input[type=date],input[type=file]{font:inherit;max-width:100%;color:var(--fg)}
-input[type=date]{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;color-scheme:light dark}
+input[type=date],input[type=file],input[type=number]{font:inherit;max-width:100%;color:var(--fg)}
+input[type=date],input[type=number]{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;color-scheme:light dark}
 .bar>*{max-width:100%;min-width:0}
 .panel{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:14px}
 .diff{font-family:ui-monospace,monospace;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto}
@@ -141,7 +141,7 @@ async function genPanel(){
 }
 const FH={'Content-Type':'application/json','X-Kata':'1'};
 function fapi(path,body){return api('/api/forum'+path,body?{method:'POST',headers:FH,body:JSON.stringify(body),credentials:'same-origin'}:{credentials:'same-origin'});}
-const FERR={wrong_password:'密码不对',human_check_failed:'人机验证没通过，等它打勾后再点进入',locked_out:'错误次数太多，已暂时锁定，过一阵再试',rate_limited:'太快了，等一分钟再试',conflict:'别处（另一个页面或智能体）已经保存过更新的版本，请刷新再改',login_required:'请先输入密码',bad_slug:'地址只能用小写字母、数字和短横线（2 到 60 个）',bad_space:'空间名只能用小写字母、数字和短横线',exists:'这个地址已经有文章了',bad_title:'请填写标题',bad_input:'内容不完整，检查一下名字、权限和空间',forbidden:'请求被拒绝，请刷新页面',not_found:'没找到，可能已被处理',reauth_required:'请重新验证密码',too_large:'文件超出大小限制',invalid_backup:'无法识别此备份',preview_required:'请先重新预览，再确认',backup_changed_retry:'自预览以来数据已改变，请重新预览',backup_write_limit:'本次导入超过安全写入额度，请分批恢复',cancelled:'已取消'};
+const FERR={wrong_password:'密码不对',human_check_failed:'人机验证没通过，等它打勾后再点进入',locked_out:'错误次数太多，已暂时锁定，过一阵再试',rate_limited:'太快了，等一分钟再试',conflict:'别处（另一个页面或智能体）已经保存过更新的版本，请刷新再改',login_required:'请先输入密码',bad_slug:'地址只能用小写字母、数字和短横线（2 到 60 个）',bad_space:'空间名只能用小写字母、数字和短横线',exists:'这个地址已经有文章了',bad_title:'请填写标题',bad_input:'内容不完整，检查一下名字、权限和空间',forbidden:'请求被拒绝，请刷新页面',not_found:'没找到，可能已被处理',reauth_required:'请重新验证密码',too_large:'文件超出 8 MB 上限',body_too_large:'文件超出 8 MB 上限',backup_too_large:'备份超出 8 MB 安全上限',invalid_backup:'无法识别此备份',preview_required:'请先重新预览，再确认',backup_changed_retry:'自预览以来数据已改变，请重新预览',backup_write_limit:'本次导入超过安全写入额度，请分批恢复',cancelled:'已取消'};
 const ferr=e=>FERR[e.message]||('出错了：'+e.message);
 const ts=s=>s?s.slice(0,16).replace('T',' ')+' UTC':'从未';
 const ACT_ZH={login:'登录',agent_create:'新建凭证',agent_update:'改权限',agent_revoke:'吊销',agent_restore:'恢复',agent_rotate:'换新凭证',agent_delete:'删除凭证',propose:'提议',approve:'采纳',reject:'拒绝',write:'智能体修改',create:'新建文章',save:'保存',rollback:'回滚',logout_all:'所有设备退出'};
@@ -151,6 +151,12 @@ function tabs(cur){const t=[['#/forum','文档'],['#/forum/~agents','智能体�
 function shell(cur,...kids){setView(backHome(),el('h2',null,'知识库后台'),tabs(cur),...kids);}
 function button(label,on,klass='ghost'){return el('button',{type:'button',class:klass,onclick:on},label);}
 function field(label,node){return el('label',{class:'hint'},label,node);}
+function inlinePreview(line){
+  const pattern=/([*][*][^*]+[*][*]|[*][^*]+[*]|[\\x60][^\\x60]+[\\x60])/g;
+  return line.split(pattern).filter(Boolean).map(s=>s.startsWith('**')&&s.endsWith('**')?el('strong',null,s.slice(2,-2)):
+    s.startsWith('*')&&s.endsWith('*')?el('em',null,s.slice(1,-1)):
+    s.charCodeAt(0)===96&&s.charCodeAt(s.length-1)===96?el('code',null,s.slice(1,-1)):s);
+}
 function plainPreview(md){
   const out=el('div',{class:'panel preview'});
   let fence=null,list=null;
@@ -158,12 +164,12 @@ function plainPreview(md){
     if(line.startsWith(String.fromCharCode(96,96,96))){if(fence){fence=null;}else{fence=el('code');out.append(el('pre',{class:'out'},fence));}list=null;continue;}
     if(fence){fence.append(document.createTextNode(line+'\\n'));continue;}
     const h=/^(#{1,6}) (.*)$/.exec(line);
-    const li=/^(?:[-*]|[0-9]+[.]) (.*)$/.exec(line);
-    if(li){if(!list){list=el('ul');out.append(list);}list.append(el('li',null,li[1]));continue;}
+    const li=/^([-*]|[0-9]+[.]) (.*)$/.exec(line);
+    if(li){const kind=li[1].endsWith('.')?'ol':'ul';if(!list||list.localName!==kind){list=el(kind);out.append(list);}list.append(el('li',null,inlinePreview(li[2])));continue;}
     list=null;
-    if(h)out.append(el('h'+Math.max(3,h[1].length),null,h[2]));
-    else if(line.startsWith('> '))out.append(el('blockquote',null,line.slice(2)));
-    else if(line.trim())out.append(el('p',null,line));
+    if(h)out.append(el('h'+Math.max(3,h[1].length),null,inlinePreview(h[2])));
+    else if(line.startsWith('> '))out.append(el('blockquote',null,inlinePreview(line.slice(2))));
+    else if(line.trim())out.append(el('p',null,inlinePreview(line)));
   }
   return out;
 }
@@ -309,7 +315,7 @@ async function forumBackup(){
       if(date){request.date=date;}
       else{
         const f=input.files[0];if(!f)throw new Error('请先选择 JSON 文件');
-        if(f.size>24*1024*1024)throw new Error('too_large');
+        if(f.size>=8*1024*1024)throw new Error('too_large');
         try{request.backup=JSON.parse(await f.text());}catch{throw new Error('invalid_backup');}
       }
       const x=await fapi('/backup/preview',request);if(seq!==id)return;
@@ -332,8 +338,8 @@ async function forumBackup(){
     }catch(e){if(seq===id)status.textContent=ferr(e);}
   }
   const dl=(url,label)=>el('a',{class:'btn wide-target',href:'/api/forum'+url,download:''},label);
-  const snapshotRows=el('ul',{class:'lessons'},snapshots.items.map(x=>el('li',null,el('strong',null,x.date),' · '+Math.ceil(x.bytes/1024)+' KB',
-    el('div',{class:'bar'},dl('/backup/snapshot?date='+encodeURIComponent(x.date),'下载'),button('预览恢复',()=>{preview(x.date);output.scrollIntoView({block:'nearest'});})))));
+  const snapshotRows=el('ul',{class:'lessons'},snapshots.items.map(x=>el('li',null,el('strong',null,x.date),x.bytes?' · '+Math.ceil(x.bytes/1024)+' KB':null,
+    el('div',{class:'bar'},dl('/backup/snapshot?date='+encodeURIComponent(x.date),'下载'),button('用此快照预览',()=>{preview(x.date);output.scrollIntoView({block:'nearest'});})))));
   const trashRows=el('ul',{class:'lessons'},trash.items.map(x=>el('li',null,el('strong',null,x.title),' · 删除于 '+ts(x.deletedAt),
     el('div',{class:'bar'},button('还原文档',async()=>{
       if(!confirm('还原「'+x.title+'」为新版本？'))return;
@@ -368,9 +374,9 @@ async function forumAgents(){
       const save=button('保存权限',async()=>{save.disabled=true;try{
         const data={id:a.id,scopes:s2.get(),spaces:listValues(sp2.value),ipRanges:listValues(ip2.value)};
         if(ex2.value)data.expiresAt=ex2.value;
-        await fapi('/agents/update',data);await renderList();st.textContent='已更新 '+a.name;
+        await sensitive('/agents/update',data);await renderList();st.textContent='已更新 '+a.name;
       }catch(e){st.textContent=ferr(e);}finally{save.disabled=false;}});
-      const rev=el('button',{type:'button',class:'danger',onclick:async()=>{if(!a.revoked&&!confirm('吊销 '+a.name+'？它会立刻失去访问。'))return;try{await fapi(a.revoked?'/agents/restore':'/agents/revoke',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},a.revoked?'恢复':'吊销');
+      const rev=el('button',{type:'button',class:'danger',onclick:async()=>{if(!a.revoked&&!confirm('吊销 '+a.name+'？它会立刻失去访问。'))return;try{await (a.revoked?sensitive:fapi)(a.revoked?'/agents/restore':'/agents/revoke',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},a.revoked?'恢复':'吊销');
       const rot=el('button',{type:'button',class:'ghost',onclick:async()=>{if(!confirm('给 '+a.name+' 换一把新凭证？旧的立刻失效。'))return;try{const r=await sensitive('/agents/rotate',{id:a.id});showToken(r.name,r.token);renderList();}catch(e){st.textContent=ferr(e);}}},'换新凭证');
       const del=el('button',{type:'button',class:'danger',onclick:async()=>{if(!confirm('删除 '+a.name+'？'))return;try{await sensitive('/agents/delete',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},'删除');
       ul.append(el('li',{class:a.revoked?'hurt':'helped'},el('strong',null,a.name+(a.revoked?'（已吊销）':'')),' · 最近使用 '+ts(a.lastUsed)+' · 创建 '+ts(a.created),a.expiring?el('p',{class:'warn'},'14 天内到期'):null,
@@ -428,9 +434,9 @@ function forumHelp(){
   const mcp=location.origin+'/kb/mcp';
   const cfg='[mcp_servers.kata-kb]\\nurl = "'+mcp+'"\\nbearer_token_env_var = "KATA_KB_TOKEN"';
   const claude='claude mcp add --transport http kata-kb '+mcp+' --header "Authorization: Bearer $KATA_KB_TOKEN"';
-  const curl='curl -H "Authorization: Bearer $KATA_KB_TOKEN" "'+location.origin+'/api/kb/search?q=关键词"';
+  const curl='curl -G -H "Authorization: Bearer $KATA_KB_TOKEN" --data-urlencode "q=关键词" "'+location.origin+'/api/kb/search"';
   shell('#/forum/~help',el('p',null,'智能体用自己的凭证接入，只能看到你给它的空间，写入都记作者、留版本。凭证放环境变量 KATA_KB_TOKEN，不要写进代码或提示词。'),
-    el('h3',null,'MCP 地址'),cb(mcp),el('h3',null,'Codex（~/.codex/config.toml）'),cb(cfg),el('h3',null,'Claude Code'),cb(claude),el('h3',null,'通用 MCP 客户端（Streamable HTTP）'),
+    el('h3',null,'MCP 地址'),cb(mcp),el('h3',null,'Codex（~/.codex/config.toml）'),cb(cfg),el('h3',null,'Claude Code'),cb(claude),el('p',{class:'hint'},'该命令可能将展开后的凭证保存在客户端本地配置中。优先使用客户端的凭证存储；如只能保存到文件，权限设为 600，不要提交进仓库。'),el('h3',null,'通用 MCP 客户端（Streamable HTTP）'),
     cb('URL: '+mcp+'\\nAuthorization: Bearer <从环境变量 KATA_KB_TOKEN 读取>'),
     el('p',null,'优先用客户端的环境变量或凭证存储。如果客户端只能读本地文件，请限制文件权限：chmod 600。'),
     el('h3',null,'脚本 / curl'),cb(curl),
@@ -447,8 +453,9 @@ async function forumDoc(slug){
   const st=el('p',{class:'status',role:'status'});
   const mark=()=>{dirty=true;st.textContent='有未保存的修改';};ta.addEventListener('input',mark);title.addEventListener('input',mark);space.addEventListener('input',mark);tags.addEventListener('input',mark);
   const hist=el('ul',{class:'lessons'});
-  const left=el('select',{'aria-label':'左侧版本'});
-  const right=el('select',{'aria-label':'右侧版本'});
+  const options=el('datalist',{id:'history-choices'});
+  const left=el('input',{type:'number',min:'1',step:'1',list:options.id,'aria-label':'左侧版本'});
+  const right=el('input',{type:'number',min:'1',step:'1',list:options.id,'aria-label':'右侧版本'});
   const compare=el('div');
   const preview=el('section',{hidden:'','aria-label':'Markdown 预览'});
   const toggle=button('预览',()=>{
@@ -464,7 +471,7 @@ async function forumDoc(slug){
         const now=await fapi('/doc?slug='+encodeURIComponent(slug));if(Number(now.version)!==Number(v))throw new Error('conflict');return now;
       }
     };
-    if(!left.value||!right.value)return;
+    if(![left.value,right.value].every(v=>Number.isSafeInteger(Number(v))&&Number(v)>0)){compare.replaceChildren(el('p',{role:'status',class:'missing'},'请各填一个正整数版本号。'));return;}
     try{const [a,b]=await Promise.all([get(left.value),get(right.value)]);
       compare.replaceChildren(el('h3',null,'v'+left.value+' → v'+right.value),diffView(a.body,b.body));}
     catch(e){compare.replaceChildren(el('p',{role:'status',class:'missing'},ferr(e)));}
@@ -474,8 +481,9 @@ async function forumDoc(slug){
     hist.replaceChildren();
     try{const h=await fapi('/history?slug='+encodeURIComponent(slug));
       const versions=[...new Set([base,...h.items.map(x=>x.version)])].sort((a,b)=>b-a);
-      for(const sel of [left,right])sel.replaceChildren(...versions.map(v=>el('option',{value:v},'v'+v)));
-      left.selectedIndex=Math.min(1,versions.length-1);
+      options.replaceChildren(...versions.map(v=>el('option',{value:v},'v'+v)));
+      if(!left.value)left.value=versions[Math.min(1,versions.length-1)];
+      if(!right.value)right.value=versions[0];
       for(const x of h.items){
         const view=el('button',{type:'button',class:'ghost',onclick:async()=>{try{const o=await fapi('/version?slug='+encodeURIComponent(slug)+'&v='+x.version);prevT.textContent='v'+x.version+' 的内容（只读）';pre.textContent=o.body;prevT.hidden=false;pre.hidden=false;prevT.scrollIntoView();}catch(e){st.textContent=ferr(e);}}},'查看');
         const rb=el('button',{type:'button',class:'ghost',onclick:async()=>{if(dirty&&!confirm('有未保存的修改，回滚会丢掉它们，继续吗？'))return;if(!confirm('回滚到 v'+x.version+'？回滚也会存成新版本，可以再撤回。'))return;try{await fapi('/rollback',{slug,version:x.version,baseVersion:base});forumDoc(slug);}catch(e){st.textContent=ferr(e);}}},'回滚到这版');
@@ -491,7 +499,7 @@ async function forumDoc(slug){
     if(!confirm('移入回收站？30 天内可以恢复。'))return;
     try{await fapi('/trash/delete',{slug,baseVersion:base});location.hash='#/forum/~backup';}
     catch(e){st.textContent=ferr(e);}
-  },'danger')),st,ta,preview,el('h3',null,'历史版本'),el('div',{class:'bar'},field('从 ',left),field('到 ',right),diff),compare,hist,prevT,pre);
+  },'danger')),st,ta,preview,el('h3',null,'历史版本'),el('p',{class:'hint'},'可输入任意版本号，不限于此页列出的记录。'),options,el('div',{class:'bar'},field('从 ',left),field('到 ',right),diff),compare,hist,prevT,pre);
   loadHist();
 }
 let state={q:'',type:'',page:1};
