@@ -162,13 +162,13 @@ async function forumAgents(){
   shell('#/forum/~agents',el('p',null,'每个智能体一把独立凭证：只给需要的权限和空间，用不着了就吊销。凭证只保存哈希，丢了就换新的。'),el('h3',null,'新建智能体'),name,sc.box,el('label',{class:'hint'},'允许的空间'),spaces,el('div',{class:'bar'},mk),st,tokenBox,el('h3',null,'已有智能体'),ul);
   await renderList();
 }
-async function forumReview(){
-  let d;try{d=await fapi('/proposals');}catch(e){if(needLogin(e,forumReview))return;shell('#/forum/~review',el('p',{class:'missing'},ferr(e)));return;}
-  const st=el('p',{class:'status',role:'status'});const ul=el('ul',{class:'lessons'});
+async function forumReview(msg){
+  let d;try{d=await fapi('/proposals');}catch(e){if(needLogin(e,()=>forumReview()))return;shell('#/forum/~review',el('p',{class:'missing'},ferr(e)));return;}
+  const st=el('p',{class:'status',role:'status'},msg||'');const ul=el('ul',{class:'lessons'});
   for(const p of d.items){const pre=el('pre',{class:'out',hidden:''},p.body);
     const view=el('button',{type:'button',class:'ghost',onclick:()=>{pre.hidden=!pre.hidden;}},'看内容');
-    const ap=el('button',{type:'button',onclick:async()=>{try{const m=await fapi('/proposals/approve',{key:p.key});st.textContent='已采纳，'+m.slug+' 现在是 v'+m.version;forumReview();}catch(e){st.textContent=ferr(e);}}},'采纳');
-    const rj=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await fapi('/proposals/reject',{key:p.key});forumReview();}catch(e){st.textContent=ferr(e);}}},'拒绝');
+    const ap=el('button',{type:'button',onclick:async()=>{ap.disabled=true;st.textContent='处理中…';try{const m=await fapi('/proposals/approve',{key:p.key});forumReview('已采纳，'+m.slug+' 现在是 v'+m.version);}catch(e){st.textContent=ferr(e);}}},'采纳');
+    const rj=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await fapi('/proposals/reject',{key:p.key});forumReview('已拒绝');}catch(e){st.textContent=ferr(e);}}},'拒绝');
     ul.append(el('li',null,el('strong',null,p.agentName+' → '+p.title),' · '+p.slug+' · 空间 '+p.space+' · '+(p.baseVersion?'改 v'+p.baseVersion:'新文章')+' · '+ts(p.created),p.reason?el('div',{class:'hint'},'理由：'+p.reason):null,el('div',{class:'bar'},ap,view,rj),pre));}
   shell('#/forum/~review',el('p',null,'智能体提的新增和修改，采纳后才会进知识库。'),st,d.items.length?ul:el('p',null,'没有待审核的。'));
 }

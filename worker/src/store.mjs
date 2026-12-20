@@ -49,8 +49,10 @@ export async function listAll(kv, prefix, max = 5000) {
   return keys;
 }
 export async function allDocs(kv) {
+  const slugs = new Set(JSON.parse((await kv.get('docs')) || '[]'));
+  for (const k of await listAll(kv, 'd:', 1000)) slugs.add(k.slice(2));
   const out = [];
-  for (const k of await listAll(kv, 'd:', 1000)) { const d = await getDoc(kv, k.slice(2)); if (d) out.push(d); }
+  for (const slug of slugs) { const d = await getDoc(kv, slug); if (d) out.push(d); }
   return out;
 }
 // one save path for owner edits, approved proposals and agent writes
@@ -61,6 +63,8 @@ export async function saveDoc(kv, { slug, title, body, space, baseVersion, autho
     if (!create) return { error: 'not_found', status: 404 };
     const d = { slug, title, body, space: space || 'kb', version: 1, updated: now, author, note: note || '新建' };
     await putDoc(kv, null, d);
+    const idx = JSON.parse((await kv.get('docs')) || '[]');
+    if (!idx.includes(slug)) { idx.push(slug); await kv.put('docs', JSON.stringify(idx)); }
     return { doc: d, status: 201 };
   }
   if (baseVersion !== undefined && baseVersion !== cur.version) return { error: 'conflict', status: 409, current: cur.version };
@@ -70,10 +74,17 @@ export async function saveDoc(kv, { slug, title, body, space, baseVersion, autho
   await putDoc(kv, cur, d);
   return { doc: d, status: 200, prev: cur };
 }
+// small indexes read by key: KV list() lags up to a minute after a write, a get after put does not
+export async function idxAdd(kv, key, item, cap = 500) {
+  const a = JSON.parse((await kv.get(key)) || '[]').filter((x) => JSON.stringify(x) !== JSON.stringify(item));
+  a.unshift(item); await kv.put(key, JSON.stringify(a.slice(0, cap)));
+}
+export async function idxDel(kv, key, item) {
+  const a = JSON.parse((await kv.get(key)) || '[]'); await kv.put(key, JSON.stringify(a.filter((x) => x !== item)));
+}
+export const idxGet = async (kv, key) => JSON.parse((await kv.get(key)) || '[]');
 export async function audit(kv, actor, action, detail = '') {
-  const t = Date.now();
-  await kv.put(`log:${String(9999999999999 - t).padStart(13, '0')}:${randId(3)}`,
-    JSON.stringify({ t: new Date(t).toISOString(), actor, action, detail: String(detail).slice(0, 300) }), { expirationTtl: 180 * 86400 });
+  await idxAdd(kv, 'auditlog', { t: new Date().toISOString(), actor, action, detail: String(detail).slice(0, 300) }, 300);
 }
 // refuse content that looks like a credential: the knowledge base is shared, secrets belong in a vault
 const SECRET_RES = [

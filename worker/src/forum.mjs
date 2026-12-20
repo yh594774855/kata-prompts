@@ -5,7 +5,7 @@
 // Secrets (Worker secrets, never in code): FORUM_PW = "pbkdf2$<iter>$<salt b64>$<hash b64>", FORUM_SESSION_KEY.
 // Session: HttpOnly __Host- cookie, HMAC-signed with a KV generation counter (bump it = sign out everywhere).
 // CSRF: SameSite=Strict + same Origin + custom header.
-import { SLUG, SPACE, MAX_DOC, pad, today, b64u, randId, eqStr, sha256hex, meta, spaceOf, getDoc, listAll, allDocs, saveDoc, audit, readBody } from './store.mjs';
+import { SLUG, SPACE, MAX_DOC, pad, today, b64u, randId, eqStr, sha256hex, meta, spaceOf, getDoc, listAll, allDocs, saveDoc, audit, readBody, idxAdd, idxDel, idxGet } from './store.mjs';
 import { SCOPES } from './kb.mjs';
 
 const enc = new TextEncoder();
@@ -87,18 +87,16 @@ export async function forum(req, env, url, ip, H) {
     if (path === '/docs') return ok({ items: (await allDocs(kv)).map(meta).sort((a, b) => (a.updated < b.updated ? 1 : -1)) });
     if (path === '/agents') {
       const items = [];
-      for (const k of await listAll(kv, 'a:', 500)) { const v = await kv.get(k); if (v) items.push(agentView(JSON.parse(v))); }
+      for (const id of await idxGet(kv, 'agents')) { const v = await kv.get(`a:${id}`); if (v) items.push(agentView(JSON.parse(v))); }
       return ok({ items: items.sort((a, b) => (a.created < b.created ? 1 : -1)) });
     }
     if (path === '/proposals') {
       const items = [];
-      for (const k of await listAll(kv, 'p:', 200)) { const v = await kv.get(k); if (v) items.push(JSON.parse(v)); }
+      for (const k of await idxGet(kv, 'props')) { const v = await kv.get(k); if (v) items.push(JSON.parse(v)); }
       return ok({ items });
     }
     if (path === '/audit') {
-      const items = [];
-      for (const k of (await listAll(kv, 'log:', 100)).slice(0, 100)) { const v = await kv.get(k); if (v) items.push(JSON.parse(v)); }
-      return ok({ items });
+      return ok({ items: (await idxGet(kv, 'auditlog')).slice(0, 100) });
     }
     const slug = s.get('slug') || '';
     if (!SLUG.test(slug)) return H.err('bad_slug', 400);
@@ -132,6 +130,7 @@ export async function forum(req, env, url, ip, H) {
       const a = { id, name: name.trim(), scopes, spaces, created: new Date().toISOString(), revoked: false };
       const token = await newSecret(a);
       await kv.put(`a:${id}`, JSON.stringify(a));
+      await idxAdd(kv, 'agents', id);
       await audit(kv, 'owner', 'agent_create', `${a.name} ${scopes.join('+')} @${spaces.join(',')}`);
       return ok({ ...agentView(a), token }, 201); // shown once, never stored in clear
     }
@@ -162,6 +161,7 @@ export async function forum(req, env, url, ip, H) {
     }
     if (op === 'delete') {
       await kv.delete(`a:${id}`);
+      await idxDel(kv, 'agents', id);
       await audit(kv, 'owner', 'agent_delete', a.name);
       return ok({ ok: true });
     }
@@ -178,10 +178,12 @@ export async function forum(req, env, url, ip, H) {
         note: `审核通过：${p.agentName}${p.reason ? ' · ' + p.reason.slice(0, 60) : ''}`, create: true });
       if (r.error) return H.err(r.error, r.status);
       await kv.delete(key);
+      await idxDel(kv, 'props', key);
       await audit(kv, 'owner', 'approve', `${p.agentName} → ${p.slug} v${r.doc.version}`);
       return ok(meta(r.doc));
     }
     await kv.delete(key);
+    await idxDel(kv, 'props', key);
     await audit(kv, 'owner', 'reject', `${p.agentName} → ${p.slug}`);
     return ok({ ok: true });
   }
