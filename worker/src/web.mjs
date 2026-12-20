@@ -35,10 +35,10 @@ h1{margin:0;font-size:30px;letter-spacing:.5px}h1 a{color:inherit;text-decoratio
 h1 a::before{content:"式";display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-size:24px;box-shadow:var(--shadow)}
 h1 small{font-size:15px;color:var(--mut);font-weight:500}
 h2{font-size:24px;margin:20px 0 10px}h3{font-size:19px;margin:22px 0 8px}
-.sub{margin:10px 0 0;color:var(--mut);display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.sub{margin:10px 0 0;color:var(--mut);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;line-height:1.4}
 .sub a{padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);text-decoration:none;font-weight:600}
 a{color:var(--acc)}
-footer{color:var(--mut);font-size:14px;border-top:1px solid var(--line);margin-top:40px;padding-bottom:40px}
+footer{color:var(--fg);opacity:.8;font-size:15px;border-top:1px solid var(--line);margin-top:40px;padding-bottom:40px}
 code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:15px}
 .gen{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;margin-bottom:24px;box-shadow:var(--shadow)}
 .gen textarea{width:100%}
@@ -57,6 +57,8 @@ button:hover{box-shadow:0 4px 14px rgba(180,68,31,.32)}button:active{transform:t
 button:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
 button.ghost{background:var(--card);color:var(--acc);box-shadow:none;border-color:var(--line)}
 button.ghost:hover{border-color:var(--acc);background:var(--accbg)}
+button.danger{background:var(--card);color:var(--bad);border-color:var(--bad);box-shadow:none}button.danger:hover{background:rgba(180,35,24,.08)}
+pre.cmd{white-space:pre;overflow-x:auto;word-break:normal}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #f0a020;outline-offset:2px}
 .list{list-style:none;padding:0;margin:0;display:grid;gap:12px}
 @media (min-width:760px){.list{grid-template-columns:1fr 1fr}}
@@ -76,7 +78,7 @@ td,th{border-bottom:1px solid var(--line);padding:10px 12px;text-align:left;font
 .status{min-height:1.6em;color:var(--ok);font-weight:600}
 .hint{color:var(--mut)}
 nav.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 18px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-nav.tabs a{flex:1 1 auto;justify-content:center;padding:10px 14px;border-radius:10px;text-decoration:none;color:var(--fg);min-height:48px;display:inline-flex;align-items:center;font-weight:600}
+nav.tabs a{flex:0 1 auto;justify-content:center;padding:10px 14px;border-radius:10px;text-decoration:none;color:var(--fg);min-height:48px;display:inline-flex;align-items:center;font-weight:600}
 nav.tabs a:hover{background:var(--accbg)}nav.tabs a.on{background:linear-gradient(180deg,var(--acc2),var(--acc));color:#fff}
 label.chk{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}label.chk input{width:22px;height:22px;accent-color:var(--acc)}
 .tokenbox{margin:14px 0;padding:16px;border-radius:var(--r);border:2px dashed var(--acc);background:var(--accbg)}
@@ -127,6 +129,7 @@ function fapi(path,body){return api('/api/forum'+path,body?{method:'POST',header
 const FERR={wrong_password:'密码不对',human_check_failed:'人机验证没通过，等它打勾后再点进入',locked_out:'错误次数太多，已暂时锁定，过一阵再试',rate_limited:'太快了，等一分钟再试',conflict:'别处（另一个页面或智能体）已经保存过更新的版本，请刷新再改',login_required:'请先输入密码',bad_slug:'地址只能用小写字母、数字和短横线（2 到 60 个）',bad_space:'空间名只能用小写字母、数字和短横线',exists:'这个地址已经有文章了',bad_title:'请填写标题',bad_input:'内容不完整，检查一下名字、权限和空间',forbidden:'请求被拒绝，请刷新页面',not_found:'没找到，可能已被处理'};
 const ferr=e=>FERR[e.message]||('出错了：'+e.message);
 const ts=s=>s?s.slice(0,16).replace('T',' ')+' UTC':'从未';
+const ACT_ZH={login:'登录',agent_create:'新建凭证',agent_update:'改权限',agent_revoke:'吊销',agent_restore:'恢复',agent_rotate:'换新凭证',agent_delete:'删除凭证',propose:'提议',approve:'采纳',reject:'拒绝',write:'智能体修改',create:'新建文章',save:'保存',rollback:'回滚',logout_all:'所有设备退出'};
 const SCOPE_ZH={read:'读',propose:'提议（需我审核）',write:'直接写'};
 const backHome=()=>el('p',null,el('a',{href:'#/'},'← 返回模板库'));
 function tabs(cur){const t=[['#/forum','文档'],['#/forum/~agents','智能体凭证'],['#/forum/~review','待审核'],['#/forum/~log','操作记录'],['#/forum/~help','接入说明']];return el('nav',{class:'tabs'},t.map(([h,n])=>el('a',{href:h,class:h===cur?'on':null,'aria-current':h===cur?'page':null},n)));}
@@ -171,9 +174,9 @@ async function forumAgents(){
   async function renderList(){let x;try{x=await fapi('/agents');}catch(e){st.textContent=ferr(e);return;}ul.replaceChildren();
     for(const a of x.items){const s2=scopeBoxes(a.scopes);const sp2=el('input',{type:'text',value:a.spaces.join(','),maxlength:'200','aria-label':a.name+' 的空间'});
       const save=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await fapi('/agents/update',{id:a.id,scopes:s2.get(),spaces:sp2.value.split(',').map(v=>v.trim()).filter(Boolean)});st.textContent='已更新 '+a.name;}catch(e){st.textContent=ferr(e);}}},'保存权限');
-      const rev=el('button',{type:'button',class:'ghost',onclick:async()=>{if(!a.revoked&&!confirm('吊销 '+a.name+'？它会立刻失去访问。'))return;try{await fapi(a.revoked?'/agents/restore':'/agents/revoke',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},a.revoked?'恢复':'吊销');
+      const rev=el('button',{type:'button',class:'danger',onclick:async()=>{if(!a.revoked&&!confirm('吊销 '+a.name+'？它会立刻失去访问。'))return;try{await fapi(a.revoked?'/agents/restore':'/agents/revoke',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},a.revoked?'恢复':'吊销');
       const rot=el('button',{type:'button',class:'ghost',onclick:async()=>{if(!confirm('给 '+a.name+' 换一把新凭证？旧的立刻失效。'))return;try{const r=await fapi('/agents/rotate',{id:a.id});showToken(r.name,r.token);renderList();}catch(e){st.textContent=ferr(e);}}},'换新凭证');
-      const del=el('button',{type:'button',class:'ghost',onclick:async()=>{if(!confirm('删除 '+a.name+'？'))return;try{await fapi('/agents/delete',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},'删除');
+      const del=el('button',{type:'button',class:'danger',onclick:async()=>{if(!confirm('删除 '+a.name+'？'))return;try{await fapi('/agents/delete',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},'删除');
       ul.append(el('li',{class:a.revoked?'hurt':'helped'},el('strong',null,a.name+(a.revoked?'（已吊销）':'')),' · 最近使用 '+ts(a.lastUsed)+' · 创建 '+ts(a.created),s2.box,el('label',{class:'hint'},'允许的空间（* 表示全部）'),sp2,el('div',{class:'bar'},save,rot,rev,del)));}
     if(!x.items.length)ul.append(el('li',null,'还没有智能体。'));}
   shell('#/forum/~agents',el('p',null,'每个智能体一把独立凭证：只给需要的权限和空间，用不着了就吊销。凭证只保存哈希，丢了就换新的。'),el('h3',null,'新建智能体'),name,sc.box,el('label',{class:'hint'},'允许的空间'),spaces,el('div',{class:'bar'},mk),st,tokenBox,el('h3',null,'已有智能体'),ul);
@@ -185,23 +188,24 @@ async function forumReview(msg){
   for(const p of d.items){const pre=el('pre',{class:'out',hidden:''},p.body);
     const view=el('button',{type:'button',class:'ghost',onclick:()=>{pre.hidden=!pre.hidden;}},'看内容');
     const ap=el('button',{type:'button',onclick:async()=>{ap.disabled=true;st.textContent='处理中…';try{const m=await fapi('/proposals/approve',{key:p.key});forumReview('已采纳，'+m.slug+' 现在是 v'+m.version);}catch(e){st.textContent=ferr(e);}}},'采纳');
-    const rj=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await fapi('/proposals/reject',{key:p.key});forumReview('已拒绝');}catch(e){st.textContent=ferr(e);}}},'拒绝');
+    const rj=el('button',{type:'button',class:'danger',onclick:async()=>{try{await fapi('/proposals/reject',{key:p.key});forumReview('已拒绝');}catch(e){st.textContent=ferr(e);}}},'拒绝');
     ul.append(el('li',null,el('strong',null,p.agentName+' → '+p.title),' · '+p.slug+' · 空间 '+p.space+' · '+(p.baseVersion?'改 v'+p.baseVersion:'新文章')+' · '+ts(p.created),p.reason?el('div',{class:'hint'},'理由：'+p.reason):null,el('div',{class:'bar'},ap,view,rj),pre));}
   shell('#/forum/~review',el('p',null,'智能体提的新增和修改，采纳后才会进知识库。'),st,d.items.length?ul:el('p',null,'没有待审核的。'));
 }
 async function forumLog(){
   let d;try{d=await fapi('/audit');}catch(e){if(needLogin(e,forumLog))return;shell('#/forum/~log',el('p',{class:'missing'},ferr(e)));return;}
   const tb=el('table',null,el('tr',null,el('th',null,'时间'),el('th',null,'谁'),el('th',null,'做了什么'),el('th',null,'详情')));
-  for(const x of d.items)tb.append(el('tr',null,el('td',null,ts(x.t)),el('td',null,x.actor),el('td',null,x.action),el('td',null,x.detail)));
+  for(const x of d.items)tb.append(el('tr',null,el('td',null,ts(x.t)),el('td',null,x.actor),el('td',null,ACT_ZH[x.action]||x.action),el('td',null,x.detail)));
   shell('#/forum/~log',el('p',null,'最近 100 条：登录、凭证变动、智能体写入和审核。'),d.items.length?tb:el('p',null,'还没有记录。'));
 }
+function cb(t){const b=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await navigator.clipboard.writeText(t);b.textContent='已复制';}catch{b.textContent='请手动选择复制';}setTimeout(()=>b.textContent='复制',2000);}},'复制');return el('div',null,el('pre',{class:'out cmd'},t),el('div',{class:'bar'},b));}
 function forumHelp(){
   const mcp=location.origin+'/kb/mcp';
   const cfg='[mcp_servers.kata-kb]\\nurl = "'+mcp+'"\\nbearer_token_env_var = "KATA_KB_TOKEN"';
   const claude='claude mcp add --transport http kata-kb '+mcp+' --header "Authorization: Bearer $KATA_KB_TOKEN"';
   const curl='curl -H "Authorization: Bearer $KATA_KB_TOKEN" "'+location.origin+'/api/kb/search?q=关键词"';
   shell('#/forum/~help',el('p',null,'智能体用自己的凭证接入，只能看到你给它的空间，写入都记作者、留版本。凭证放环境变量 KATA_KB_TOKEN，不要写进代码或提示词。'),
-    el('h3',null,'MCP 地址'),el('pre',{class:'out'},mcp),el('h3',null,'Codex（~/.codex/config.toml）'),el('pre',{class:'out'},cfg),el('h3',null,'Claude Code'),el('pre',{class:'out'},claude),el('h3',null,'脚本 / curl'),el('pre',{class:'out'},curl),
+    el('h3',null,'MCP 地址'),cb(mcp),el('h3',null,'Codex（~/.codex/config.toml）'),cb(cfg),el('h3',null,'Claude Code'),cb(claude),el('h3',null,'脚本 / curl'),cb(curl),
     el('h3',null,'工具'),el('ul',null,el('li',null,'kb_search / kb_list / kb_get：读'),el('li',null,'kb_propose：提议，等你审核'),el('li',null,'kb_write：直接写（带 baseVersion，防覆盖）')));
 }
 async function forumDoc(slug){
