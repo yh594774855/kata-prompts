@@ -7,6 +7,7 @@ import { render, RenderError } from '../../src/render.mjs';
 import { PAGE_HTML, APP_JS, APP_CSS } from './web.mjs';
 import { generate } from './generate.mjs';
 import { forum } from './forum.mjs';
+import { kb } from './kb.mjs';
 
 const VERSION = '0.1.0';
 const SOURCE_URL = 'https://github.com/yh594774855/kata-prompts';
@@ -301,7 +302,8 @@ async function handle(req, env) {
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
   if (path.length > 300 || url.search.length > 600) return err('uri_too_long', 414);
   // anti brute force: 5 wrong Bearer tokens from one IP in a day locks that IP out of every token-gated call
-  if (req.headers.get('Authorization') && env.INBOX) {
+  const isKb = path === '/kb/mcp' || path.startsWith('/api/kb/');
+  if (req.headers.get('Authorization') && env.INBOX && !isKb) { // kb.mjs keeps its own lockout for agent credentials
     const fk = `authfail:${new Date().toISOString().slice(0, 10)}:${ip}`;
     const fails = Number((await env.INBOX.get(fk)) || 0);
     if (fails >= 5) return err('locked_out', 429, { 'Retry-After': '86400' });
@@ -324,13 +326,17 @@ async function handle(req, env) {
     if (path === '/source') return respond(null, 302, 'text/plain', { Location: SOURCE_URL });
   }
 
+  if (isKb && req.method !== 'OPTIONS') {
+    if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60' });
+    return kb(req, env, url, ip, { json, err, limited, respond });
+  }
   const isApi = path.startsWith('/api/');
   const isMcp = path === '/mcp';
   if (!isApi && !isMcp) return err('not_found', 404);
   // private deployment: every API/MCP call needs READ_TOKEN (or ADMIN_TOKEN)
   if (env.READ_TOKEN && !readAuthorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });
   if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60', ...(isApi ? CORS_READ : {}) });
-  if (path === '/api/forum' || path.startsWith('/api/forum/')) return forum(req, env, url, ip, { json, err, limited, HttpError });
+  if (path === '/api/forum' || path.startsWith('/api/forum/')) return forum(req, env, url, ip, { json, err, limited, HttpError, verifyTurnstile });
 
   if (isMcp) {
     if (req.method === 'GET') return err('method_not_allowed', 405, { Allow: 'POST' }); // no SSE stream
