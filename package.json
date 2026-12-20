@@ -1,12 +1,12 @@
 {
   "name": "kata-prompts",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "招式库 · personal prompt library with lessons loop: web + HTTP API + MCP",
   "directories": {
     "test": "test"
   },
   "scripts": {
-    "test": "node --test test/render.test.mjs && node scripts/build.mjs --dir test/fixtures/lib --out dist && node --test test/worker.test.mjs test/forum.test.mjs test/kb.test.mjs",
+    "test": "node scripts/build.mjs --dir test/fixtures/lib --out dist && node --test test/*.test.mjs",
     "lint": "node scripts/lint.mjs --dir . --public",
     "build": "node scripts/build.mjs --dir . --out dist",
     "prepare": "git config core.hooksPath .githooks || true",
