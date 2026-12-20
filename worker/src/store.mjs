@@ -26,9 +26,13 @@ export async function sha256hex(s) {
 }
 export const spaceOf = (d) => d.space || 'forum';
 export const meta = (d) => ({ slug: d.slug, title: d.title, space: spaceOf(d), version: d.version, updated: d.updated,
-  size: d.body.length, note: d.note || '', author: d.author || 'owner' });
+  tags: d.tags || [], size: d.body.length, note: d.note || '', author: d.author || 'owner' });
 
-export async function getDoc(kv, slug) { const v = await kv.get(`d:${slug}`); return v ? JSON.parse(v) : null; }
+export async function getDoc(kv, slug, includeDeleted = false) {
+  const v = await kv.get(`d:${slug}`);
+  const d = v ? JSON.parse(v) : null;
+  return d?.deletedAt && !includeDeleted ? null : d;
+}
 export async function putDoc(kv, prev, next) {
   if (prev) {
     await kv.put(`h:${prev.slug}:${pad(prev.version)}`, JSON.stringify(prev));
@@ -56,12 +60,13 @@ export async function allDocs(kv) {
   return out;
 }
 // one save path for owner edits, approved proposals and agent writes
-export async function saveDoc(kv, { slug, title, body, space, baseVersion, author, note, create }) {
-  const cur = await getDoc(kv, slug);
+export async function saveDoc(kv, { slug, title, body, space, tags, baseVersion, author, note, create }) {
+  const cur = await getDoc(kv, slug, true);
+  if (cur?.deletedAt) return { error: 'not_found', status: 404 };
   const now = new Date().toISOString();
   if (!cur) {
     if (!create) return { error: 'not_found', status: 404 };
-    const d = { slug, title, body, space: space || 'kb', version: 1, updated: now, author, note: note || '新建' };
+    const d = { slug, title, body, space: space || 'kb', tags: tags || [], version: 1, updated: now, author, note: note || '新建' };
     await putDoc(kv, null, d);
     const idx = JSON.parse((await kv.get('docs')) || '[]');
     if (!idx.includes(slug)) { idx.push(slug); await kv.put('docs', JSON.stringify(idx)); }
@@ -69,8 +74,8 @@ export async function saveDoc(kv, { slug, title, body, space, baseVersion, autho
   }
   if (baseVersion !== undefined && baseVersion !== cur.version) return { error: 'conflict', status: 409, current: cur.version };
   const sp = space || spaceOf(cur);
-  if (title === cur.title && body === cur.body && sp === spaceOf(cur)) return { doc: cur, status: 200 };
-  const d = { slug, title, body, space: sp, version: cur.version + 1, updated: now, author, note: note || '编辑' };
+  if (title === cur.title && body === cur.body && sp === spaceOf(cur) && JSON.stringify(tags ?? cur.tags ?? []) === JSON.stringify(cur.tags || [])) return { doc: cur, status: 200 };
+  const d = { slug, title, body, space: sp, tags: tags ?? cur.tags ?? [], version: cur.version + 1, updated: now, author, note: note || '编辑' };
   await putDoc(kv, cur, d);
   return { doc: d, status: 200, prev: cur };
 }
@@ -97,8 +102,28 @@ export const looksSecret = (...texts) => texts.some((t) => typeof t === 'string'
 export async function readBody(req, max, mkErr) {
   if (!(req.headers.get('Content-Type') || '').toLowerCase().startsWith('application/json')) throw mkErr('content_type_must_be_json', 415);
   if (Number(req.headers.get('Content-Length') || 0) > max) throw mkErr('body_too_large', 413);
-  const t = await req.text();
-  if (t.length > max) throw mkErr('body_too_large', 413);
+  const reader = req.body?.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const pieces = [];
+  let length = 0;
+  if (reader) {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > max) {
+          void reader.cancel().catch(() => {});
+          throw mkErr('body_too_large', 413);
+        }
+        let part;
+        try { part = decoder.decode(value, { stream: true }); } catch { throw mkErr('invalid_json', 400); }
+        pieces.push(part);
+      }
+      try { pieces.push(decoder.decode()); } catch { throw mkErr('invalid_json', 400); }
+    } finally { reader.releaseLock(); }
+  }
+  const t = pieces.join('');
   let o; try { o = JSON.parse(t); } catch { throw mkErr('invalid_json', 400); }
   return o && typeof o === 'object' ? o : {};
 }
