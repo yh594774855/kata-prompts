@@ -18,7 +18,7 @@ function call(env,path,input=null,extra={}) {
 }
 test('real Worker routes: private manifest and chunk, 428 gate, bad query, v2 restore only on isolated Worker',async()=>{
   const arch='/api/forum/archive/', admin='/api/kb/archive/';
-  let now=Date.now();const day=new Date(now).toISOString().slice(0,10);
+  const day=new Date().toISOString().slice(0,10);let now=Date.parse(day+'T12:00:00.000Z');
   const src=archiveKV(versionedFixture(2),{now:()=>now});const original=creds(src);
   const env={...original,ARCHIVE_CRON_MODE:'yes'};
   const cookie=(await startSession(env)).split(';')[0];

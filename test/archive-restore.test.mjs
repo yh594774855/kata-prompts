@@ -173,3 +173,11 @@ test('owner can abandon only a pre-mutation job and reopen the same source in a 
   assert.equal(next.job.stage,'upload');
   assert.notEqual(next.job.id,job.id);
 });
+
+test('a missing docs index is not sufficient evidence of an empty isolated destination',async()=>{
+  const clock={n:FIRST};
+  const {manifest}=await exportFixture(versionedFixture(2),clock);
+  const kv=archiveKV({'d:notes':versionedFixture(1)['d:notes']},{now:()=>clock.n,strict:true});
+  await assert.rejects(startRestore(auth(kv),{manifest},clock.n),e=>e.code==='archive_destination_not_empty');
+  assert.equal(kv.writes,0);
+});

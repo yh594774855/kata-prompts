@@ -132,6 +132,9 @@ export async function startRestore(env, input, now=Date.now()) {
     // First isolated use must not write into a working library. An existing exact rebuild's resume uses the same job id.
     const existing=await Promise.all(['docs','agents','props','auditlog'].map(k=>get(env.FORUM,k,[])));
     if (existing.some(x=>!Array.isArray(x)||x.length>0)) fail('archive_destination_not_empty',409);
+    // A missing or stale index does not prove that the target is empty.
+    const listed=await Promise.all(['d:','h:','a:','p:'].map(prefix=>env.FORUM.list({prefix,limit:1})));
+    if(listed.some(x=>!Array.isArray(x?.keys)||x.keys.length||!x.list_complete))fail('archive_destination_not_empty',409);
     if (!(await reservation(env,2,now))) fail('archive_quota_wait',429);
     const batches=manifest.chunks.reduce((n,c)=>n+Math.ceil(c.records/LIMIT),0);
     return save(env,{id,fingerprint,origin:input.date?'snapshot':'file',manifest,uploaded:input.date?m:0,
