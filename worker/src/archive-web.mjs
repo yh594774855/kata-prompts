@@ -67,7 +67,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     el('p', null, '分段快照可下载成一份 .katabak 文件。请保存到受保护的位置。仅设置为隔离副本的后台可以恢复。'),
     controls, snapshots, fileRow, jobBox, note);
 
-  let days = [], job = null, enabled = false, busy = false, advancing = false, pauseWanted = false;
+  let days = [], job = null, enabled = false, autorun = false, busy = false, advancing = false, pauseWanted = false;
   const track = (text) => { note.textContent = text; };
   async function perform(action) {
     if (busy) return;
@@ -154,6 +154,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     const [d, j] = await Promise.all([api('days'), api('job')]);
     days = d.items || [];
     enabled = j.enabled === true;
+    autorun = j.autorun === true;
     job = j.job || null;
     render();
   }
@@ -186,6 +187,11 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
       if (idx >= Number(job.uploaded || 0) && job.stage === 'upload') {
         const r = await write('upload', {id:job.id,index:idx,chunk:line});
         job = r.job;
+        if (job.detail === 'archive_quota_wait') {
+          track(errors.archive_quota_wait + ' 重新选择同一文件可以续传。');
+          return;
+        }
+        if (job.uploaded <= idx) throw new Error('archive_conflict');
       }
       idx++;
       track('暂存：第 ' + idx + '/' + manifest.chunks.length + ' 段');
@@ -208,6 +214,11 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     render();
     try {
       if (job.stage === 'ready') await action('begin');
+      if (autorun) {
+        await refresh();
+        track('已启用定时执行。可关闭页面，稍后回来查看进度。');
+        return;
+      }
       const stage = job.stage;
       const quotaDay = job.quotaDay;
       while (panel.isConnected && job.stage === stage && ['check','apply'].includes(stage) && !job.paused && !pauseWanted) {
@@ -226,12 +237,12 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
   function render() {
     fileRow.hidden = !enabled;
     captureBtn.hidden = enabled;
-    const pending = Boolean(job && job.stage !== 'complete');
-    stageBtn.disabled = busy || (pending && job.stage !== 'upload');
+    const pending = Boolean(job && !['complete','abandoned'].includes(job.stage));
+    stageBtn.disabled = busy || (pending && (job.stage !== 'upload' || job.paused));
     captureBtn.disabled = busy;
     snapshots.replaceChildren(days.length ? el('ul', {class:'lessons'}, days.map(d => {
       const ready = d.status === 'ready';
-      return el('li', null, el('strong', null, d.date), ' · ' + (ready ? '可下载' : '生成中') + ' · ' + (d.chunks ?? 0) + ' 段',
+      return el('li', null, el('strong', null, d.date), ' · ' + (ready ? '可下载' : d.status==='failed'?'生成失败，未发布':'生成中') + ' · ' + (d.chunks ?? 0) + ' 段',
         ready ? el('div', {class:'bar'}, button('下载 '+d.date, () => perform(() => download(d.date))),
           enabled && !pending ? button('用此快照准备恢复', () => perform(() => prepareDate(d.date))) : null) : null);
     })) : el('p',null,'还没有分段快照。'));
@@ -239,21 +250,25 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
       jobBox.replaceChildren(el('p', null, enabled?'没有进行中的分段恢复。':'此环境未启用分段恢复。'));
       return;
     }
-    const titles = {upload:'等待暂存',check:'预检',ready:'预检完成，等待确认',apply:'分段恢复',complete:'已完成'};
+    const titles = {upload:'等待暂存',check:'预检',ready:'预检完成，等待确认',apply:'分段恢复',complete:'已完成',abandoned:'已放弃（未写知识库）'};
     const next = button(job.stage === 'ready'?'确认预检结果并开始恢复':job.stage === 'apply'?'继续恢复／重试':'运行预检／重试', () => perform(runNext),
       job.stage === 'ready'?'danger':'');
     next.disabled = busy || job.paused || job.stage === 'upload';
     const pause = button(job.paused?'取消暂停':'暂停', () => {
       if (advancing && !job.paused) { pauseWanted = true; track('当前批次结束后暂停…'); }
-      else perform(async () => { await action(job.paused?'continue':'pause'); track(job.paused?'已暂停。':'已取消暂停，可继续。'); });
+      else perform(async () => { await action(job.paused?'continue':'pause'); track(job.paused?(autorun?'已保存暂停请求；运行中的批次可能收尾。':'已暂停。'):'已取消暂停，可继续。'); });
     });
-    pause.disabled = (busy&&!advancing)||!['check','apply'].includes(job.stage);
+    pause.disabled = (busy&&!advancing)||!['upload','check','apply'].includes(job.stage);
+    const abandon = ['upload','check','ready'].includes(job.stage) ? button('放弃尚未还原的任务', () => perform(async () => {
+      if (confirm('放弃这次暂存或预检？不删除原始文件，也不改知识库。')) await action('abandon');
+    }), 'danger') : null;
+    if (abandon) abandon.disabled=busy;
     const total = Number(job.batches)||0, done = Number(job.batch)||0;
     jobBox.replaceChildren(el('h3',null,'恢复进度'),el('p',null,(titles[job.stage] || job.stage)+(job.paused?' · 已暂停':'')),
       job.date ? el('p', {class:'hint'}, '备份日期 '+job.date+' · '+(job.records??0)+' 条记录 · '+(job.chunks??0)+' 段') : null,
       el('p',null,job.stage === 'upload' ? '已暂存 '+(job.uploaded??0)+'/'+(job.chunks??0)+' 段；重新选择同一文件可继续。' : total?'第 '+Math.min(done+1,total)+'/'+total+' 批 · 已完成 '+done+' 批':'等待生成批次'),
       job.detail ? el('p', {class:'hint'}, typeof job.detail==='string'?(errors[job.detail]||job.detail):JSON.stringify(job.detail)) : null,
-      enabled && job.stage !== 'complete'?el('div',{class:'bar'},next,pause):null);
+      enabled && pending?el('div',{class:'bar'},next,pause,abandon):null);
   }
   queueMicrotask(() => { if (panel.isConnected) perform(refresh); });
   return panel;

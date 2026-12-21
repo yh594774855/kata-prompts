@@ -17,6 +17,10 @@ const env = {
   FORUM: kv(), INBOX: kv(), FORUM_SESSION_KEY: randomBytes(32).toString('hex'),
   FORUM_PW: 'pbkdf2$10000$'+salt.toString('base64')+'$'+pbkdf2Sync(pw,salt,10000,32,'sha256').toString('base64'),
 };
+if(process.env.KATA_ARCHIVE_FIXTURE==='isolated'){
+  env.ARCHIVE_RESTORE_ISOLATED='yes';
+  env.ARCHIVE_RESTORE_DAILY_ALLOWANCE='150';
+}
 const server=http.createServer(async (req,res)=>{
   try{
     const headers=new Headers();

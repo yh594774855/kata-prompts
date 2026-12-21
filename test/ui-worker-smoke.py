@@ -65,7 +65,7 @@ with sync_playwright() as p:
             with page.expect_download() as dl:
                 page.get_by_role('link',name='下载 JSON 备份').click()
             data=dl.value.path().read_bytes()
-            page.locator('input[type=file]').set_input_files({'name':'local-backup.json','mimeType':'application/json','buffer':data})
+            page.get_by_label('选择备份 JSON').set_input_files({'name':'local-backup.json','mimeType':'application/json','buffer':data})
             page.get_by_role('button',name='预览文件差异').click()
             expect(page.get_by_text('预览差异（尚未写入）')).to_be_visible()
             expect(page.get_by_text('计划写入 0')).to_be_visible()

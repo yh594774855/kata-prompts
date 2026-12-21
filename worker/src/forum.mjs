@@ -9,6 +9,7 @@ import { looksSecret, SLUG, SPACE, MAX_DOC, pad, today, randId, sha256hex, meta,
 import { cleanTags, selectDocuments } from './catalog.mjs';
 import { SCOPES } from './kb.mjs';
 import { backupRoute, latestSnapshot } from './backup.mjs';
+import { forumArchive } from './archive-routes.mjs';
 import { credentialOptions, expired, usageFor, noteLogin, startSession, readSession, renewSession, recentCookie, recentlyAuthenticated, invalidSessionCookie } from './guard.mjs';
 
 const enc = new TextEncoder();
@@ -77,7 +78,7 @@ async function forumInner(req, env, url, ip, H, session) {
       r.headers.append('Set-Cookie', await renewSession(env, session));
       return r;
     }
-    await noteLogin(env, ip, req.headers.get('CF-IPCountry'));
+    if(env.ARCHIVE_RESTORE_ISOLATED!=='yes')await noteLogin(env, ip, req.headers.get('CF-IPCountry'));
     return H.json({ ok: true }, 200, { ...noStore, 'Set-Cookie': await startSession(env) });
   }
   if (path === '/logout' && req.method === 'POST') {
@@ -88,6 +89,11 @@ async function forumInner(req, env, url, ip, H, session) {
     && !(await recentlyAuthenticated(req, env, session))) return H.err('reauth_required', 428, noStore);
   const ok = (o, s = 200) => H.json(o, s, noStore);
 
+  if(path.startsWith('/archive/')){
+    if(req.method==='POST'&&await H.limited(env,ip,'write'))return H.err('rate_limited',429,{'Retry-After':'60'});
+    return forumArchive(req,env,url,path.slice('/archive/'.length),H,()=>recentlyAuthenticated(req,env,session));
+  }
+  if(env.ARCHIVE_RESTORE_ISOLATED==='yes'&&req.method==='POST')return H.err('archive_destination_read_only',409,noStore);
   if (path === '/trash' || path.startsWith('/trash/') || path.startsWith('/backup/')) {
     if (req.method === 'POST' && (await H.limited(env, ip, 'write'))) return H.err('rate_limited', 429, { 'Retry-After': '60' });
     return backupRoute(req, env, url, path, H, async () => (await recentlyAuthenticated(req, env, session)) ? null : H.err('reauth_required', 428, noStore));

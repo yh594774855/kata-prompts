@@ -9,6 +9,7 @@ import { generate } from './generate.mjs';
 import { forum } from './forum.mjs';
 import { kb } from './kb.mjs';
 import { backupForMaintainer, snapshotBackup } from './backup.mjs';
+import { archiveScheduled, archiveReadOnly } from './archive-routes.mjs';
 import { looksSecret, sha256hex } from './store.mjs';
 
 const VERSION = '0.1.0';
@@ -334,7 +335,8 @@ async function handle(req, env) {
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
   if (path.length > 300 || url.search.length > 600) return err('uri_too_long', 414);
   // anti brute force: 5 wrong Bearer tokens from one IP in a day locks that IP out of every token-gated call
-  const isKb = path === '/kb/mcp' || (path.startsWith('/api/kb/') && path !== '/api/kb/backup');
+  const archiveMaintainer=path.startsWith('/api/kb/archive/');
+  const isKb = path === '/kb/mcp' || (path.startsWith('/api/kb/') && path !== '/api/kb/backup' && !archiveMaintainer);
   if (req.headers.get('Authorization') && env.INBOX && !isKb) { // kb.mjs keeps its own lockout for agent credentials
     const fk = `authfail:${new Date().toISOString().slice(0, 10)}:${ip}`;
     const fails = Number((await env.INBOX.get(fk)) || 0);
@@ -343,6 +345,13 @@ async function handle(req, env) {
       await env.INBOX.put(fk, String(fails + 1), { expirationTtl: 172800 });
   }
 
+  if(archiveMaintainer){
+    if(req.method!=='GET')return err('method_not_allowed',405);
+    if(!adminAuthorized(req,env))return err('unauthorized',401,{'WWW-Authenticate':'Bearer'});
+    if(await limited(env,ip,'read'))return err('rate_limited',429,{'Retry-After':'60'});
+    if(!env.FORUM)return err('not_found',404);
+    return archiveReadOnly(req,env,url,path.slice('/api/kb/archive/'.length),{json,err,respond});
+  }
   if (path === '/api/kb/backup') {
     if (req.method !== 'GET') return err('method_not_allowed', 405);
     if (!adminAuthorized(req, env)) return err('unauthorized', 401, { 'WWW-Authenticate': 'Bearer' });
@@ -367,6 +376,7 @@ async function handle(req, env) {
   }
 
   if (isKb && req.method !== 'OPTIONS') {
+    if(env.ARCHIVE_RESTORE_ISOLATED==='yes')return err('archive_destination_read_only',409);
     if (await limited(env, ip, 'read')) return err('rate_limited', 429, { 'Retry-After': '60' });
     return kb(req, env, url, ip, { json, err, limited, respond, validateTemplateFeedback });
   }
@@ -438,7 +448,9 @@ async function handle(req, env) {
 
 export default {
   async scheduled(controller, env) {
-    if (env.FORUM) await snapshotBackup(env.FORUM, controller.scheduledTime);
+    if (!env.FORUM) return;
+    if(env.ARCHIVE_CRON_MODE==='yes'||env.ARCHIVE_RESTORE_ISOLATED==='yes')return archiveScheduled(env,controller.scheduledTime);
+    await snapshotBackup(env.FORUM, controller.scheduledTime);
   },
   async fetch(req, env) {
     try {

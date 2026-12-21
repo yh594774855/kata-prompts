@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Static web UI. No inline scripts or styles (strict CSP); all dynamic text goes through textContent.
+import { ARCHIVE_JS } from './archive-web.mjs';
 export const PAGE_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -103,6 +104,7 @@ dialog::backdrop{background:#0008}
 export const APP_JS = `'use strict';
 (function(){
 const app=document.getElementById('app');
+${ARCHIVE_JS}
 const TYPE_ZH={'coding-task':'编码任务',review:'评审',
 'blind-test':'盲测出题','fix-list':'修复清单',writing:'写作',scheduled:'定时任务','browser-op':'浏览器操作',research:'调研',partial:'片段'};
 function el(tag,attrs,...kids){const e=document.createElement(tag);if(attrs)for(const[k,v]of Object.entries(attrs)){if(v==null)continue;if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v);}for(const c of kids.flat()){if(c==null)continue;e.append(c instanceof Node?c:document.createTextNode(String(c)));}return e;}
@@ -347,6 +349,7 @@ async function forumBackup(){
       catch(e){status.textContent=ferr(e);}
     })))));
   shell('#/forum/~backup',
+    archiveUi({el,button,field,fapi,sensitive,ferr}),
     el('section',{class:'panel'},el('h3',null,'导出知识库'),el('p',null,'备份含文档和历史等私密内容，请只保存到受保护的位置。'),dl('/backup/export','下载 JSON 备份')),
     el('h3',null,'导入或恢复'),mode,el('div',{class:'bar'},input,button('预览文件差异',()=>{preview();})),status,output,
     el('h3',null,'每日快照'),snapshots.items.length?snapshotRows:el('p',null,'暂无快照。'),
