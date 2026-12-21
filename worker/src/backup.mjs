@@ -357,3 +357,20 @@ export async function backupRoute(req, env, url, path, H, requirePassword) {
     throw e;
   }
 }
+
+// Reuse the exact legacy document/proposal/credential/audit validation on bounded v2 slices.
+export function validateArchiveRows(rows) {
+  const entities = Object.create(null);
+  let entries = [];
+  try {
+    for (const [key, value] of rows) {
+      if (key === 'auditlog') entries = value;
+      else entities[key] = value;
+    }
+    records({ format: 'kata-forum-backup-v1', createdAt: '2026-01-01T00:00:00.000Z', records: entities, audit: entries });
+  } catch (e) {
+    if (e instanceof BackupError) return false;
+    throw e;
+  }
+  return true;
+}
