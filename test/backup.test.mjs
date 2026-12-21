@@ -137,3 +137,50 @@ test('import remains no-overwrite if a missing record is created after preview',
   assert.equal(dst.writes,before);
   assert.equal((await getDoc(dst,'notes')).body,'local content kept');
 });
+
+test('documented restore: 200 planned writes passes; 201 stops file and daily snapshot with zero writes', async () => {
+  const doc = (version) => ({ ...OLD, version, body: 'Synthetic entry ' + version });
+  for (const history of [197, 198]) {
+    const current = doc(history + 1);
+    const historyRows = Array.from({ length: history }, (_, i) => doc(i + 1));
+    const source = kv({
+      docs: [current.slug], ['d:' + current.slug]: current,
+      ['i:' + current.slug]: historyRows.map((row) => ({ version: row.version })).reverse(),
+      ...Object.fromEntries(historyRows.map((row) => ['h:' + row.slug + ':' + String(row.version).padStart(6, '0'), row])),
+    });
+    const raw = await exportBackup(source);
+    const backup = JSON.parse(raw);
+    const snap = await snapshotBackup(source);
+    assert.equal(Object.keys(backup.records).length, history + 1);
+    const env = makeEnv();
+    env.FORUM = kv();
+    env.FORUM._m.set('bak:' + snap.date, source._m.get('bak:' + snap.date));
+    const fixtureHeaders = { 'CF-Connecting-IP': '192.0.2.' + history };
+    const authenticated = await request(env, F + '/login', { password }, undefined, fixtureHeaders);
+    assert.equal(authenticated.status, 200);
+    const cookie = authenticated.headers.get('Set-Cookie').split(';')[0];
+    const fileRequest = { backup, mode: 'restore' };
+    const dailyRequest = { date: snap.date, mode: 'restore' };
+    let dailyPreview;
+    for (const input of [fileRequest, dailyRequest]) {
+      const oldWrites = env.FORUM.writes;
+      const response = await request(env, F + '/backup/preview', input, cookie, fixtureHeaders);
+      const json = await response.json();
+      assert.equal(env.FORUM.writes, oldWrites);
+      assert.equal(response.status, history === 197 ? 200 : 413);
+      assert.equal(history === 197 ? json.writes : json.error, history === 197 ? 200 : 'backup_write_limit');
+      if (input === dailyRequest) dailyPreview = json;
+      console.log(JSON.stringify({ history, records: history + 1, bytes: Buffer.byteLength(raw),
+        gzipBytes: snap.bytes, method: input.date ? 'snapshot' : 'file', wouldWrite: history + 3,
+        status: response.status, result: json.writes ?? json.error, destinationWrites: 0 }));
+    }
+    if (history === 197) {
+      const oldWrites = env.FORUM.writes;
+      const done = await request(env, F + '/backup/import', { ...dailyRequest, fingerprint: dailyPreview.fingerprint }, cookie, fixtureHeaders);
+      assert.equal(done.status, 200);
+      assert.deepEqual(await getDoc(env.FORUM, current.slug), current);
+      assert.equal([...env.FORUM._m.keys()].filter((name) => name.startsWith('h:')).length, history);
+      console.log(JSON.stringify({ applied: done.status, plannedWrites: 200, actualWrites: env.FORUM.writes - oldWrites, historicalVersionsRestored: history }));
+    }
+  }
+});
