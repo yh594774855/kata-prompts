@@ -4,8 +4,14 @@ import {open,lstat,realpath} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
+import {downloadArchive} from './archive-download.mjs';
 const ENDPOINT = 'https://prompts.5aos.com/api/kb/backup';
 export async function snapshotBeforeDeploy(env,transport=fetch) {
+  if(env.KATA_ARCHIVE_DATE||env.KATA_ARCHIVE_EXPECTED_MANIFEST_SHA256){
+    if(!/^[a-f0-9]{64}$/.test(env.KATA_ARCHIVE_EXPECTED_MANIFEST_SHA256||''))throw Error('Recovery-tested archive fingerprint required.');
+    if(env.KATA_ARCHIVE_DATE!==new Date().toISOString().slice(0,10))throw Error('Recovery-tested archive must be dated today in UTC.');
+    return (await downloadArchive(env,transport)).file;
+  }
   if(!env.KATA_PRIVATE_BACKUP_DIR || !env.ADMIN_TOKEN || env.ADMIN_TOKEN.length<32)throw Error('Private backup directory and administrator credential required.');
   const dir=resolve(env.KATA_PRIVATE_BACKUP_DIR);const st=await lstat(dir);
   if(!st.isDirectory()||await realpath(dir)!==dir||(st.mode&0o077)!==0||st.uid!==process.getuid())throw Error('Use an owned private directory without symlinks (0700).');
