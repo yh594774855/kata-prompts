@@ -41,6 +41,8 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     archive_conflict:'恢复进度已发生变化，请刷新后重试。',
     archive_wait:'写入需要间隔。请等两秒再继续，已完成的批次不会丢失。',
     archive_quota_wait:'今天的恢复写入额度已用完，进度已保留。请等 UTC 次日再继续。',
+    archive_cron_only:'此环境由定时任务推进；请稍后刷新状态。没有确认的恢复不会自动开始。',
+    archive_destination_read_only:'这是隔离恢复副本，不在这里创建快照。',
   };
   const msg = e => errors[e.message] || ferr(e);
   const api = (name, q) => fapi('/archive/' + name + (q ? '?' + new URLSearchParams(q) : ''));
@@ -111,6 +113,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
       } catch (e) { if (e.name !== 'SecurityError' && e.name !== 'NotSupportedError') throw e; }
     }
     const m = checkManifest(await api('manifest', {date}));
+    if (!dest && m.bytes > 32 * 1024 * 1024) throw new Error('archive_download_memory');
     let written = 0;
     const blocks = [];
     const enc = new TextEncoder();
@@ -222,6 +225,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
   }
   function render() {
     fileRow.hidden = !enabled;
+    captureBtn.hidden = enabled;
     const pending = Boolean(job && job.stage !== 'complete');
     stageBtn.disabled = busy || (pending && job.stage !== 'upload');
     captureBtn.disabled = busy;
@@ -246,6 +250,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     pause.disabled = (busy&&!advancing)||!['check','apply'].includes(job.stage);
     const total = Number(job.batches)||0, done = Number(job.batch)||0;
     jobBox.replaceChildren(el('h3',null,'恢复进度'),el('p',null,(titles[job.stage] || job.stage)+(job.paused?' · 已暂停':'')),
+      job.date ? el('p', {class:'hint'}, '备份日期 '+job.date+' · '+(job.records??0)+' 条记录 · '+(job.chunks??0)+' 段') : null,
       el('p',null,job.stage === 'upload' ? '已暂存 '+(job.uploaded??0)+'/'+(job.chunks??0)+' 段；重新选择同一文件可继续。' : total?'第 '+Math.min(done+1,total)+'/'+total+' 批 · 已完成 '+done+' 批':'等待生成批次'),
       job.detail ? el('p', {class:'hint'}, typeof job.detail==='string'?(errors[job.detail]||job.detail):JSON.stringify(job.detail)) : null,
       enabled && job.stage !== 'complete'?el('div',{class:'bar'},next,pause):null);
