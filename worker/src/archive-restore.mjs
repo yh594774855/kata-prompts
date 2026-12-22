@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { meta, sha256hex } from './store.mjs';
+import { meta, pad, sha256hex } from './store.mjs';
 import { validateArchiveRows } from './backup.mjs';
 import { snapshotManifest, snapshotChunk, MAX_ARCHIVE_CHUNK } from './archive-snapshot.mjs';
 
@@ -7,6 +7,8 @@ const JOB = 'restore2:job';
 const CONTROL = 'restore2:pause';
 const LIMIT = 48;
 const GAP = 1100;
+const WALK = ['d:','h:','a:','p:','i:'];
+const RESUMABLE = ['check','apply','verify','inventory'];
 const enc = new TextEncoder();
 const size = s => enc.encode(s).length;
 const iso = n => new Date(n).toISOString();
@@ -69,7 +71,8 @@ async function one(kv, safe) {
   try { return await safe(); } finally { localLocks.delete(kv); }
 }
 function view(s, more={}) {
-  return s ? { id:s.id, date:s.manifest.date, stage:s.stage, batch:s.batch, batches:s.batches, paused:s.paused,
+  return s ? { id:s.id, date:s.manifest.date, stage:s.stage==='complete'&&!s.receipt?'unverified':s.stage, batch:s.batch, batches:s.batches, paused:s.paused,
+    verified:s.verifyCounts?.records||0, inventoryPages:s.inventoryPages||0, detail:s.verifyIssue||undefined, receipt:s.receipt||undefined,
     uploaded:s.uploaded, chunks:s.manifest.chunks.length, records:s.manifest.records, source:s.origin, ...more } : null;
 }
 async function readJob(kv){
@@ -133,7 +136,7 @@ export async function startRestore(env, input, now=Date.now()) {
     const existing=await Promise.all(['docs','agents','props','auditlog'].map(k=>get(env.FORUM,k,[])));
     if (existing.some(x=>!Array.isArray(x)||x.length>0)) fail('archive_destination_not_empty',409);
     // A missing or stale index does not prove that the target is empty.
-    const listed=await Promise.all(['d:','h:','a:','p:'].map(prefix=>env.FORUM.list({prefix,limit:1})));
+    const listed=await Promise.all(WALK.map(prefix=>env.FORUM.list({prefix,limit:1})));
     if(listed.some(x=>!Array.isArray(x?.keys)||x.keys.length||!x.list_complete))fail('archive_destination_not_empty',409);
     if (!(await reservation(env,2,now))) fail('archive_quota_wait',429);
     const batches=manifest.chunks.reduce((n,c)=>n+Math.ceil(c.records/LIMIT),0);
@@ -216,10 +219,10 @@ async function checkSlice(env,s,rows) {
   return writes;
 }
 function buildIndexes(changes, key, value) {
-  const p=key[0], name=p==='d'?'docs':p==='a'?'agents':p==='p'?'props':p==='h'?'i:'+value.slug:null;
+  const p=key.slice(0,2), name=p==='d:'?'docs':p==='a:'?'agents':p==='p:'?'props':p==='h:'?'i:'+value.slug:null;
   if(name) {
     if(!changes.has(name))changes.set(name,[]);
-    changes.get(name).push(p==='h'?meta(value):p==='p'?key:key.slice(2));
+    changes.get(name).push(p==='h:'?meta(value):p==='p:'?key:key.slice(2));
   }
 }
 async function applySlice(env,rows) {
@@ -246,13 +249,128 @@ async function applySlice(env,rows) {
   }
   return writes;
 }
+function beginVerify(s) {
+  return {...s,stage:'verify',index:0,offset:0,batch:0,verifyIssue:null,
+    verifyCounts:{records:0,documents:0,history:0,credentials:0,proposals:0,audit:0},verifiedDigest:null};
+}
+function pendingValue(){fail('archive_verification_pending',409);}
+function verificationConflict(){fail('archive_verification_conflict',409);}
+function verifiedReaders(kv,s){
+  const cache=new Map();
+  const once=k=>{
+    if(!cache.has(k))cache.set(k,get(kv,k));
+    return cache.get(k);
+  };
+  const known=async k=>Boolean((await once(routeKey(s.id,'seen:'+shard(k))))?.[k]);
+  async function recent(slug){
+    const rows=await once('i:'+slug);
+    if(rows===null)return null;
+    if(!Array.isArray(rows)||rows.length>500||!rows.length)verificationConflict();
+    for(const [i,row] of rows.entries()) {
+      if(!Number.isSafeInteger(row?.version)||row.version<1||row.slug!==slug||
+         (i>0&&rows[i-1].version<=row.version)||!await known('h:'+slug+':'+pad(row.version)))verificationConflict();
+    }
+    return rows;
+  }
+  const history=new Map();
+  return {once,known,recent:slug=>{
+    if(!history.has(slug))history.set(slug,recent(slug));
+    return history.get(slug);
+  }};
+}
+const BUSINESS={ 'd:':'documents','h:':'history','a:':'credentials','p:':'proposals' };
+const INDEX_COUNTS={ docs:'documents',agents:'credentials',props:'proposals' };
+async function verifyRecords(env,s){
+  const reader=verifiedReaders(env.FORUM,s);
+  const {rows}=await currentSlice(env,s);
+  const copy={...s.verifyCounts}, observed=[];
+  for(const [key,value] of rows){
+    const actual=await reader.once(key);
+    if(actual===null)pendingValue();
+    if(!equal(actual,targetValue(key,value)))verificationConflict();
+    const group=BUSINESS[key.slice(0,2)]||'audit';
+    copy[group]++;
+    copy.records++;
+    if(group==='history'){
+      const index=await reader.recent(value.slug);
+      if(index===null)pendingValue();
+      const got=index.find(row=>row.version===value.version);
+      if(got&&!equal(got,meta(value)))verificationConflict();
+      if(!got&&(index.length<500||value.version>=index.at(-1).version))pendingValue();
+    }else if(group!=='audit'){
+      const name=group==='documents'?'docs':group==='credentials'?'agents':'props';
+      const list=await reader.once(name);
+      const member=group==='proposals'?key:key.slice(2);
+      if(list!==null&&!Array.isArray(list))verificationConflict();
+      if(!list?.includes(member))pendingValue();
+    }
+    observed.push([key,actual]);
+  }
+  const digest=await sha256hex(canonical([s.verifiedDigest,observed]));
+  return {...advance(s,rows.length),verifyCounts:copy,verifiedDigest:digest,verifyIssue:null};
+}
+function beginInventory(s) {
+  return {...s,stage:'inventory',walk:0,walkCursor:null,walkLast:'',inventoryPages:0,walkCounts:{documents:0,history:0,credentials:0,proposals:0},verifyIssue:null};
+}
+async function inventoryStep(env,s,now) {
+  const reader=verifiedReaders(env.FORUM,s);
+  const prefix=WALK[s.walk], group=BUSINESS[prefix];
+  if(prefix){
+    const q={prefix,limit:24};
+    if(s.walkCursor!==null)q.cursor=s.walkCursor;
+    const page=await env.FORUM.list(q);
+    if(!Array.isArray(page?.keys)||page.keys.length>24||
+       !page.list_complete&&(!page.cursor||page.cursor===s.walkCursor))verificationConflict();
+    const counts={...s.walkCounts};let last=s.walkLast||'';
+    for(const key of page.keys){
+      if(typeof key?.name!=='string'||!key.name.startsWith(prefix)||key.name<=last)verificationConflict();
+      last=key.name;
+      if(group){
+        if(!await reader.known(key.name))verificationConflict();
+        taking(counts,group,s.verifyCounts[group]);
+      }else{
+        const slug=key.name.slice(2);
+        if(!await reader.known('d:'+slug))verificationConflict();
+        if(!await reader.recent(slug))pendingValue();
+      }
+    }
+    return {...s,walk:page.list_complete?s.walk+1:s.walk,walkCursor:page.list_complete?null:page.cursor,
+      walkLast:page.list_complete?'':last,inventoryPages:(s.inventoryPages||0)+1,walkCounts:counts,verifyIssue:null};
+  }
+  if(s.verifyCounts.records!==s.manifest.records)verificationConflict();
+  for(const [index,count] of Object.entries(INDEX_COUNTS)){
+    const list=(await reader.once(index))??[];
+    if(!Array.isArray(list)||list.some((x,i)=>typeof x!=='string'||i>0&&list[i-1]>=x)||list.length>s.verifyCounts[count])verificationConflict();
+    if(list.length!==s.verifyCounts[count])pendingValue();
+  }
+  for(const [group,count] of Object.entries(s.walkCounts)){
+    if(count!==s.verifyCounts[group])return {...beginInventory(s),verifyIssue:'archive_verification_pending'};
+  }
+  const audited=await reader.once('auditlog');
+  if(!s.verifyCounts.audit&&audited!==null&&(!Array.isArray(audited)||audited.length))verificationConflict();
+  return {...s,stage:'complete',verifyIssue:null,receipt:{
+    format:'kata-restore-receipt-v1',job:s.id,manifestSha256:s.fingerprint,normalizedDigest:s.verifiedDigest??await sha256hex('[]'),
+    verifiedAt:iso(now),records:s.verifyCounts.records,history:s.verifyCounts.history,
+    documents:s.verifyCounts.documents,revokedCredentials:s.verifyCounts.credentials,proposals:s.verifyCounts.proposals,
+    auditRecord:s.verifyCounts.audit===1,scope:'isolated-single-writer; no cross-region proof'
+  }};
+}
+function taking(counts,group,max) {
+  if(++counts[group]>max)verificationConflict();
+}
+async function verifyStep(env,s,now){
+  if(s.stage==='inventory')return inventoryStep(env,s,now);
+  const next=s.index===s.manifest.chunks.length?s:await verifyRecords(env,s);
+  return next.batch===next.batches?beginInventory(next):next;
+}
 export async function actRestore(env,input,now=Date.now()) {
   if(!restoreEnabled(env))fail('archive_restore_isolation_required',403);
   return one(env.FORUM,async()=>{
     const s=await readJob(env.FORUM);active(s,input.id);
-    if(['complete','abandoned'].includes(s.stage))return {job:view(s)};
-    if(!['pause','continue','begin','next','abandon'].includes(input.op))fail('archive_action_invalid');
-    if(input.op==='next'&&(s.paused||!['check','apply'].includes(s.stage)))return {job:view(s)};
+    const redo=input.op==='verify_again'&&s.stage==='complete'&&!s.receipt;
+    if(['complete','abandoned'].includes(s.stage)&&!redo)return {job:view(s)};
+    if(!redo&&!['pause','continue','begin','next','abandon'].includes(input.op))fail('archive_action_invalid');
+    if(input.op==='next'&&(s.paused||!RESUMABLE.includes(s.stage)))return {job:view(s)};
     if(input.op==='pause'&&s.paused||input.op==='continue'&&!s.paused||input.op==='begin'&&(s.paused||s.stage!=='ready'))return {job:view(s)};
     paced(s,now);
     if(input.op==='abandon'&&!['upload','check','ready'].includes(s.stage))fail('archive_cannot_abandon',409);
@@ -266,15 +384,24 @@ export async function actRestore(env,input,now=Date.now()) {
       await put(env.FORUM,CONTROL,{id:s.id,paused,time:now});
       return {job:view({...s,paused})};
     }
-    if(input.op==='abandon')next={...s,stage:'abandoned',paused:false};
+    if(redo)next=beginVerify(s);
+    else if(input.op==='abandon')next={...s,stage:'abandoned',paused:false};
     else if(input.op==='pause'||input.op==='continue')next={...s,paused:input.op==='pause'};
-    else if(input.op==='begin')next={...s,stage:s.batches?'apply':'complete',index:0,offset:0,batch:0};
+    else if(input.op==='begin')next=s.batches?{...s,stage:'apply',index:0,offset:0,batch:0}:beginVerify(s);
+    else if(['verify','inventory'].includes(s.stage)){
+      try { next=await verifyStep(env,s,now); }
+      catch(e){
+        if(!(e instanceof ArchiveRestoreError)||!['archive_verification_pending','archive_verification_conflict','archive_chunk_integrity'].includes(e.code))throw e;
+        if(s.verifyIssue===e.code)return {job:view(s)};
+        next={...s,verifyIssue:e.code};
+      }
+    }
     else if(s.index===s.manifest.chunks.length&&s.stage==='check')next={...s,stage:'ready'};
     else {
       const part=await currentSlice(env,s),rows=part.rows;pin=part.pin;
       writes=s.stage==='check'?await checkSlice(env,s,rows):await applySlice(env,rows);
       next=advance(s,rows.length);
-      if(next.batch===next.batches)next.stage=s.stage==='check'?'ready':'complete';
+      if(next.batch===next.batches)next=s.stage==='check'?{...next,stage:'ready'}:beginVerify(next);
     }
     const estimate=writes.length+2+Number(Boolean(pin));
     if(estimate>150)fail('archive_batch_limit',413);
@@ -290,6 +417,6 @@ export async function actRestore(env,input,now=Date.now()) {
 export async function restoreCron(env, now=Date.now()) {
   if(!restoreEnabled(env)||env.ARCHIVE_RESTORE_AUTORUN!=='yes')return null;
   const s=await readJob(env.FORUM);
-  if(!s||s.paused||!['check','apply'].includes(s.stage))return null;
+  if(!s||s.paused||!RESUMABLE.includes(s.stage))return null;
   return actRestore(env,{id:s.id,op:'next'},now);
 }

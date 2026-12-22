@@ -34,9 +34,13 @@ async function advance(env,job,clock,until,trace) {
   let count=0;
   while(job.stage!==until&&count++<10000){
     clock.n+=1200;const before=env.FORUM.stats.attempts;
+    const beforeIO=env.FORUM.stats.reads+env.FORUM.stats.lists+before;
     const x=env.ARCHIVE_RESTORE_AUTORUN==='yes'?await restoreCron(env,clock.n):await actRestore(env,{id:job.id,op:'next'},clock.n);
     const applied=env.FORUM.stats.attempts-before;
     trace.max=Math.max(trace.max,applied);
+    const io=env.FORUM.stats.reads+env.FORUM.stats.lists+env.FORUM.stats.attempts-beforeIO;
+    trace.maxIO=Math.max(trace.maxIO||0,io);
+    assert.ok(io<250,'bounded readback and listing budget');
     assert.ok(applied<=150);
     job=x.job;
     if(job.detail==='archive_quota_wait'){trace.stops++; nextDay(clock);}
@@ -56,6 +60,7 @@ test('2,000 historical versions: archive, isolate, pause, UTC resumes, and compa
   const file=[JSON.stringify(manifest),...raw].join('\n')+'\n';
   // Parse the real documented .katabak interchange, including every manifest and raw chunk.
   const [head,...chunks]=file.trimEnd().split('\n');
+  let priorProof;
   for(const mode of ['file','snapshot']){
     clock.n=FIRST+3600000;
     const trace={stops:0,max:0};
@@ -91,12 +96,16 @@ test('2,000 historical versions: archive, isolate, pause, UTC resumes, and compa
     assert.equal(isolated.stats.operations.filter(e=>e.ok&&relevant(e.key)).length,actualBefore,'identical retry does not repeat data writes');
     job=await advance(env,job,clock,'complete',trace);
     assert.ok(trace.stops>0);
+    assert.equal(job.receipt?.records,2001);
+    assert.equal(job.receipt.history,2000);
+    if(priorProof)assert.equal(priorProof,job.receipt.normalizedDigest);
+    priorProof=job.receipt.normalizedDigest;
     checker(isolated,seed);
     assert.deepEqual(JSON.parse(await isolated.get('i:notes')).map(x=>x.version),Array.from({length:500},(_,i)=>2000-i));
     assert.equal(isolated.stats.operations.filter(e=>e.ok&&relevant(e.key)).length,2001);
     const again=isolated.writes;await actRestore(env,{id:job.id,op:'next'},clock.n);assert.equal(isolated.writes,again);
     console.log(JSON.stringify({mode,records:manifest.records,archiveBytes:file.length,chunks:raw.length,exportRequests:requests,
-      restoredHistory:2000,exactContentRows:2001,maxObservedWritesPerAdvance:trace.max,taskBudgetPauses:trace.stops,lastUTC:day(clock.n),writes:isolated.writes}));
+      restoredHistory:2000,exactContentRows:2001,maxObservedWritesPerAdvance:trace.max,maxObservedOperationsPerAdvance:trace.maxIO,taskBudgetPauses:trace.stops,lastUTC:day(clock.n),writes:isolated.writes}));
   }
 });
 

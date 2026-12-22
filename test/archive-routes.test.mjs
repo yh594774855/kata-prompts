@@ -79,3 +79,47 @@ test('terminally failed prior capture never blocks a newer day from reaching a r
   assert.equal(result.status,'ready');
   assert.equal(result.records,111);
 });
+
+test('Worker fetch exposes no receipt before verified readback or without owner session',async t=>{
+  const arch='/api/forum/archive/', day='2026-12-20';
+  let now=Date.parse(day+'T12:00:00.000Z');
+  t.mock.method(Date,'now',()=>now);
+  const source=archiveKV(versionedFixture(2),{now:()=>now,pageSize:2,strict:true});
+  const src={...creds(source),ARCHIVE_CRON_MODE:'yes'};
+  const ownerOf=async env=>({Cookie:(await startSession(env)).split(';')[0]});
+  let result;
+  do {result=await worker.scheduled({scheduledTime:now},src);now+=1300;}while(result.status==='pending');
+  assert.equal(result.status,'ready');
+  const sourceOwner=await ownerOf(src);
+  const manifest=await (await call(src,arch+'manifest?date='+day,null,sourceOwner)).json();
+  const dst=archiveKV({}, {now:()=>now,pageSize:2,strict:true});
+  const env={...creds(dst),ARCHIVE_RESTORE_ISOLATED:'yes',ARCHIVE_RESTORE_DAILY_ALLOWANCE:'650'};
+  const owner=await ownerOf(env);
+  const send=async (key,data)=>{
+    now+=1300;
+    const res=await call(env,arch+key,data,owner), body=await res.json();
+    assert.equal(res.status,200,body.error);
+    return body.job;
+  };
+  let job=await send('start',{manifest});
+  for(const {index} of manifest.chunks){
+    const chunk=await (await call(src,arch+'chunk?date='+day+'&index='+index,null,sourceOwner)).text();
+    job=await send('upload',{id:job.id,index,chunk});
+  }
+  const op=async action=>{job=await send('action',{id:job.id,op:action});};
+  for(let i=0;i<20&&job.stage==='check';i++)await op('next');
+  assert.equal(job.stage,'ready');assert.equal(await dst.get('d:notes'),null);
+  await op('begin');
+  for(let i=0;i<20&&job.stage==='apply';i++)await op('next');
+  assert.equal(job.stage,'verify');assert.equal(job.receipt,undefined);
+  const realGet=dst.get.bind(dst);
+  dst.get=(key,type)=>key==='h:notes:000001'?null:realGet(key,type);
+  await op('next');assert.equal(job.detail,'archive_verification_pending');assert.equal(job.receipt,undefined);
+  dst.get=realGet;
+  for(let i=0;i<30&&job.stage!=='complete';i++)await op('next');
+  assert.equal(job.stage,'complete');assert.equal(job.receipt.records,3);
+  assert.equal(job.receipt.history,2);assert.equal((await call(env,arch+'job')).status,401);
+  const own=await (await call(env,arch+'job',null,owner)).json();assert.deepEqual(own.job.receipt,job.receipt);
+  const text=JSON.stringify(own);assert.ok(!text.includes('Fixture version'));
+  console.log('PASS Worker fetch: owner-only receipt, verification timeout/missing retry, histories and no content in proof');
+});
