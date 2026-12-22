@@ -312,7 +312,7 @@ async function verifyRecords(env,s){
 function beginInventory(s) {
   return {...s,stage:'inventory',walk:0,walkCursor:null,walkLast:'',inventoryPages:0,walkCounts:{documents:0,history:0,credentials:0,proposals:0},verifyIssue:null};
 }
-async function inventoryStep(env,s,now) {
+async function inventoryPage(env,s,now) {
   const reader=verifiedReaders(env.FORUM,s);
   const prefix=WALK[s.walk], group=BUSINESS[prefix];
   if(prefix){
@@ -359,7 +359,16 @@ function taking(counts,group,max) {
   if(++counts[group]>max)verificationConflict();
 }
 async function verifyStep(env,s,now){
-  if(s.stage==='inventory')return inventoryStep(env,s,now);
+  if(s.stage==='inventory'){
+    let next=s;
+    // Keep at most five bounded inventory pages per request. This is important for
+    // a small library: crossing its five prefixes should not exhaust the UI rate limit.
+    for(let remaining=5;remaining>0&&next.stage==='inventory';remaining--){
+      next=await inventoryPage(env,next,now);
+      if(next.verifyIssue)break;
+    }
+    return next;
+  }
   const next=s.index===s.manifest.chunks.length?s:await verifyRecords(env,s);
   return next.batch===next.batches?beginInventory(next):next;
 }

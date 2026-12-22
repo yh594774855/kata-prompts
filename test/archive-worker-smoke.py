@@ -40,10 +40,11 @@ with sync_playwright() as p:
         expect(page.get_by_role('button',name='确认预检结果并开始恢复',exact=True)).to_be_visible()
         assert page.evaluate("fetch('/api/forum/doc?slug=archive-notes').then(r=>r.status)")==404
         page.get_by_role('button',name='确认预检结果并开始恢复',exact=True).click()
-        expect(page.get_by_text('恢复已完成，请回文档列表核对。')).to_be_visible()
+        expect(page.get_by_text('恢复已完成，请回文档列表核对。')).to_be_visible(timeout=20000)
+        expect(page.get_by_text('读回凭据：2 条，含 1 个历史版本。')).to_be_visible()
         assert page.evaluate("fetch('/api/forum/doc?slug=archive-notes').then(r=>r.json())")==doc(2)
         assert page.evaluate("fetch('/api/forum/version?slug=archive-notes&v=1').then(r=>r.json())")==doc(1)
         assert page.evaluate('document.documentElement.scrollWidth')==390 and not errors,errors
-        print('PASS 390×844 real Worker: login, file stage, zero-data preflight, confirmation, exact old & current values, zero page errors')
+        print('PASS 390×844 real Worker: login, file stage, zero-data preflight, confirmation, exact old & current values, visible readback receipt, zero page errors')
     finally:
         server.terminate();server.wait(timeout=5);browser.close()

@@ -228,6 +228,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
       while (panel.isConnected && stages.includes(job.stage) && !job.paused && !pauseWanted) {
         const before = progress();
         await action('next');
+        if (['verify','inventory'].includes(job.stage)) track('正在读回资料并核对索引…');
         if (job.quotaDay !== quotaDay || job.detail || before === progress()) break;
       }
       if (pauseWanted && panel.isConnected && !['ready','complete'].includes(job.stage) && !job.paused) await action('pause');
@@ -268,11 +269,13 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     }), 'danger') : null;
     if (abandon) abandon.disabled=busy;
     const total = Number(job.batches)||0, done = Number(job.batch)||0;
-    jobBox.replaceChildren(el('h3',null,'恢复进度'),el('p',null,(titles[job.stage] || job.stage)+(job.paused?' · 已暂停':'')),
+    jobBox.replaceChildren(...[el('h3',null,'恢复进度'),el('p',null,(titles[job.stage] || job.stage)+(job.paused?' · 已暂停':'')),
       job.date ? el('p', {class:'hint'}, '备份日期 '+job.date+' · '+(job.records??0)+' 条记录 · '+(job.chunks??0)+' 段') : null,
       el('p',null,job.stage === 'upload' ? '已暂存 '+(job.uploaded??0)+'/'+(job.chunks??0)+' 段；重新选择同一文件可继续。' : total?'第 '+Math.min(done+1,total)+'/'+total+' 批 · 已完成 '+done+' 批':'等待生成批次'),
+      ['verify','inventory'].includes(job.stage)?el('p',null,'已读回 '+(job.verified||0)+' / '+(job.records||0)+' 条'):null,
+      job.receipt?el('p',null,'读回凭据：'+job.receipt.records+' 条，含 '+job.receipt.history+' 个历史版本。'):null,
       job.detail ? el('p', {class:'hint'}, typeof job.detail==='string'?(errors[job.detail]||job.detail):JSON.stringify(job.detail)) : null,
-      enabled && pending?el('div',{class:'bar'},next,pause,abandon):null);
+      enabled && pending?el('div',{class:'bar'},next,pause,abandon):null].filter(Boolean));
   }
   queueMicrotask(() => { if (panel.isConnected) perform(refresh); });
   return panel;
