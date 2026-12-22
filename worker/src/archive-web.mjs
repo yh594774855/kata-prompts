@@ -40,6 +40,8 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     archive_hash_mismatch:'分段校验失败。不要用这份不完整的备份恢复。',
     archive_conflict:'恢复进度已发生变化，请刷新后重试。',
     archive_wait:'写入需要间隔。请等两秒再继续，已完成的批次不会丢失。',
+    archive_verification_pending:'部分记录尚未读到，核验没有完成。稍等后重试，不会重写资料。',
+    archive_verification_conflict:'读回内容或索引不一致，已阻止完成。请保留隔离副本供核对，不要切换线上。',
     archive_quota_wait:'今天的恢复写入额度已用完，进度已保留。请等 UTC 次日再继续。',
     archive_cron_only:'此环境由定时任务推进；请稍后刷新状态。没有确认的恢复不会自动开始。',
     archive_destination_read_only:'这是隔离恢复副本，不在这里创建快照。',
@@ -206,7 +208,7 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     render();
   }
   async function runNext() {
-    if (!job || job.paused || !['check','ready','apply'].includes(job.stage)) return;
+    if (!job || job.paused || !['check','ready','apply','verify','inventory','unverified'].includes(job.stage)) return;
     if (job.stage === 'ready' &&
       !confirm('预检已完成。确认把这些批次写入隔离副本？')) return;
     pauseWanted = false;
@@ -214,20 +216,22 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     render();
     try {
       if (job.stage === 'ready') await action('begin');
+      if (job.stage === 'unverified') await action('verify_again');
       if (autorun) {
         await refresh();
         track('已启用定时执行。可关闭页面，稍后回来查看进度。');
         return;
       }
-      const stage = job.stage;
+      const stages = job.stage==='check'?['check']:['apply','verify','inventory'];
       const quotaDay = job.quotaDay;
-      while (panel.isConnected && job.stage === stage && ['check','apply'].includes(stage) && !job.paused && !pauseWanted) {
-        const before = JSON.stringify([job.batch,job.detail]);
+      const progress = () => JSON.stringify([job.stage,job.batch,job.inventoryPages,job.detail]);
+      while (panel.isConnected && stages.includes(job.stage) && !job.paused && !pauseWanted) {
+        const before = progress();
         await action('next');
-        if (job.quotaDay !== quotaDay || before === JSON.stringify([job.batch,job.detail])) break;
+        if (job.quotaDay !== quotaDay || job.detail || before === progress()) break;
       }
       if (pauseWanted && panel.isConnected && !['ready','complete'].includes(job.stage) && !job.paused) await action('pause');
-      track(job.detail === 'archive_quota_wait'?errors.archive_quota_wait:job.stage === 'complete'?'恢复已完成，请回文档列表核对。':
+      track(job.detail?(errors[job.detail]||job.detail):job.stage === 'complete'?'恢复已完成，请回文档列表核对。':
         job.paused?'已暂停；可在此页继续。':job.stage === 'ready'?'预检已完成；确认后才写入。':'状态已更新；可以继续下一阶段。');
     } catch (e) {
       track('此轮停止，已完成的进度留在服务端。' + msg(e));
@@ -250,15 +254,15 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
       jobBox.replaceChildren(el('p', null, enabled?'没有进行中的分段恢复。':'此环境未启用分段恢复。'));
       return;
     }
-    const titles = {upload:'等待暂存',check:'预检',ready:'预检完成，等待确认',apply:'分段恢复',complete:'已完成',abandoned:'已放弃（未写知识库）'};
-    const next = button(job.stage === 'ready'?'确认预检结果并开始恢复':job.stage === 'apply'?'继续恢复／重试':'运行预检／重试', () => perform(runNext),
+    const titles = {upload:'等待暂存',check:'预检',ready:'预检完成，等待确认',apply:'分段恢复',verify:'逐条读回核验',inventory:'核查全部索引与记录',unverified:'旧任务已写入，尚无读回凭据',complete:'已完成',abandoned:'已放弃（未写知识库）'};
+    const next = button(job.stage === 'ready'?'确认预检结果并开始恢复':job.stage === 'apply'?'继续恢复／重试':job.stage==='unverified'?'补跑读回核验':['verify','inventory'].includes(job.stage)?'继续核验／重试':'运行预检／重试', () => perform(runNext),
       job.stage === 'ready'?'danger':'');
     next.disabled = busy || job.paused || job.stage === 'upload';
     const pause = button(job.paused?'取消暂停':'暂停', () => {
       if (advancing && !job.paused) { pauseWanted = true; track('当前批次结束后暂停…'); }
       else perform(async () => { await action(job.paused?'continue':'pause'); track(job.paused?(autorun?'已保存暂停请求；运行中的批次可能收尾。':'已暂停。'):'已取消暂停，可继续。'); });
     });
-    pause.disabled = (busy&&!advancing)||!['upload','check','apply'].includes(job.stage);
+    pause.disabled = (busy&&!advancing)||!['upload','check','apply','verify','inventory'].includes(job.stage);
     const abandon = ['upload','check','ready'].includes(job.stage) ? button('放弃尚未还原的任务', () => perform(async () => {
       if (confirm('放弃这次暂存或预检？不删除原始文件，也不改知识库。')) await action('abandon');
     }), 'danger') : null;
