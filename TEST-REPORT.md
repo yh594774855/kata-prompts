@@ -774,3 +774,251 @@ PASS archive 390px: one verified NDJSON download, streamed stage, separate prefl
 PASS 375x667: real Worker + local in-memory KV; login, doc/search/tag/diff, recent authentication, scoped proposal and edit approval, export and no-write preview
 PASS 390x844: real Worker + local in-memory KV; login, doc/search/tag/diff, recent authentication, scoped proposal and edit approval, export and no-write preview
 ```
+
+## 免费额度、8,000 历史和配对回滚
+官方依据：[KV 定价与 UTC 额度](https://developers.cloudflare.com/kv/platform/pricing/)、[KV 平台限制](https://developers.cloudflare.com/kv/platform/limits/)、[Workers 平台限制](https://developers.cloudflare.com/workers/platform/limits/)。
+
+隔离本地轮结果：75/75 全量，66/66 重叠安全回归，基础渲染、旧数据兼容和 Chromium 恢复通过。合成 KV 同时给源与恢复记一个账户：8,000 历史 + 当前删除版完全相等，78 块；源暂停1次，恢复暂停18次，跨20个模拟 UTC 日，实测账户单日峰值862次写、581次列举；恢复每步最高108次 KV 操作。另复测列表余额不足不调用、窗口跨日只保留旧账本、429 后不推进且可重试。此为 Worker 代码实际调用的本地存储模型，不是生产账号、真实 CPU 或跨区测试。
+
+回滚：旧版本模块取自 `git archive 678b946`，在一次性目录按锁安装依赖后生成测试库；随后当前分支执行 `node test/archive-rollback-rehearsal.mjs <local-baseline>/worker/src/index.mjs`。只使用合成记录和本地凭据。结果见下，不等于部署回滚。
+
+完整命令输出（仅用 <checkout> 隐去本地路径）：
+
+### npm test
+
+```text
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> kata-prompts@0.4.0 test
+> node scripts/build.mjs --dir test/fixtures/lib --out dist && node --test test/*.test.mjs
+
+built 1 prompts -> <checkout>/dist
+{"history":8000,"chunks":78,"sourcePauses":1,"restorePauses":18,"days":20,"combinedMaxWrites":862,"combinedMaxLists":581,"restorePeakOperations":108,"tombstoneRestored":true}
+✔ 8,000 histories with archive and restore sharing synthetic Free account through UTC rollover (31120.228395ms)
+✔ inventory rejects an exhausted list reservation without issuing a single list; follows next UTC day (14.234638ms)
+✔ stale UTC execution clock does not start new source or destination writes (28.821611ms)
+✔ successful source reservation before UTC rollover cannot publish a subsequent dated snapshot (35.456158ms)
+✔ storage provider 429 on the list call preserves inventory checkpoint and receipt stays absent (30.165071ms)
+✔ temporary missing readback never issues receipt and resumes without touching business keys (197.697997ms)
+✔ readback refuses owner content mismatch, forged history metadata and unexpected listed rows without writing repairs (210.27496ms)
+✔ receipt checkpoint write failure does not report success; retry commits the same verified data once (65.219236ms)
+✔ orphan history index blocks a supposedly empty destination before writing (39.679948ms)
+✔ previous finished jobs are unverified until explicitly backfilled with a receipt (55.74427ms)
+✔ a temporarily incomplete prefix listing repeats the inventory rather than freezing a bad count (98.360364ms)
+{"mode":"file","records":2001,"archiveBytes":434016,"chunks":19,"exportRequests":25,"restoredHistory":2000,"exactContentRows":2001,"maxObservedWritesPerAdvance":51,"maxObservedOperationsPerAdvance":106,"taskBudgetPauses":5,"lastUTC":"2026-12-23","writes":3208}
+{"mode":"snapshot","records":2001,"archiveBytes":434016,"chunks":19,"exportRequests":25,"restoredHistory":2000,"exactContentRows":2001,"maxObservedWritesPerAdvance":51,"maxObservedOperationsPerAdvance":106,"taskBudgetPauses":5,"lastUTC":"2026-12-23","writes":3170}
+✔ 2,000 historical versions: archive, isolate, pause, UTC resumes, and compare all records; both sources (16468.45958ms)
+✔ missing / damaged chunk halts file staging or preflight without document writes; non-isolated disabled (11.717474ms)
+✔ duplicate and orphan versions fail preflight without writes to the destination library (1.819583ms)
+✔ a verified dated snapshot is pinned for paused recovery even after original keys expire (4.160178ms)
+✔ owner can abandon only a pre-mutation job and reopen the same source in a fresh job (3.346576ms)
+✔ a missing docs index is not sufficient evidence of an empty isolated destination (2.044605ms)
+✔ real Worker routes: private manifest and chunk, 428 gate, bad query, v2 restore only on isolated Worker (192.07522ms)
+✔ terminally failed prior capture never blocks a newer day from reaching a ready manifest (93.496597ms)
+PASS Worker fetch: owner-only receipt, verification timeout/missing retry, histories and no content in proof
+✔ Worker fetch exposes no receipt before verified readback or without owner session (266.707537ms)
+✔ archive resumes, reads 2,300+ legacy histories across indexes and list pages, and redacts credential hash (845.262218ms)
+✔ archive detects index changes on resume and will not expose partial chunks (13.321672ms)
+✔ archive splits multibyte large records below byte threshold with stable ordering (502.772993ms)
+{"over8MiBBytes":9922349,"records":111,"chunks":10}
+✔ archive exports more than 8 MiB without exceeding a single chunk budget (1417.418409ms)
+✔ archive stream parses UTF-8 across byte splits and preserves signed chunk text (85.172287ms)
+✔ archive stream refuses oversized lines and invalid byte sequences (216.475352ms)
+✔ script can be concatenated into the strict bundled UI (115.801735ms)
+✔ archive includes stale-list indexed history, template feedback and credential metadata only (122.919299ms)
+✔ backup never silently omits absent indexed history or accepts unsupported data (11.348146ms)
+✔ gzip daily snapshot is idempotent, bounded and download retains JSON (154.386356ms)
+✔ token export and session import are isolated; confirmation and fingerprint prevent stale plans (299.24729ms)
+✔ trash hides document and history, preserves versions and restores by base version (108.185255ms)
+✔ import remains no-overwrite if a missing record is created after preview (17.286071ms)
+{"history":197,"records":198,"bytes":25718,"gzipBytes":1902,"method":"file","wouldWrite":200,"status":200,"result":200,"destinationWrites":0}
+{"history":197,"records":198,"bytes":25718,"gzipBytes":1902,"method":"snapshot","wouldWrite":200,"status":200,"result":200,"destinationWrites":0}
+{"applied":200,"plannedWrites":200,"actualWrites":201,"historicalVersionsRestored":197}
+{"history":198,"records":199,"bytes":25848,"gzipBytes":1909,"method":"file","wouldWrite":201,"status":413,"result":"backup_write_limit","destinationWrites":0}
+{"history":198,"records":199,"bytes":25848,"gzipBytes":1909,"method":"snapshot","wouldWrite":201,"status":413,"result":"backup_write_limit","destinationWrites":0}
+✔ documented restore: 200 planned writes passes; 201 stops file and daily snapshot with zero writes (521.395107ms)
+✔ owner catalog: old docs, Chinese body search, tag validation, history and defaults (18.138358ms)
+✔ no session -> nothing (23.265995ms)
+✔ login: wrong password locks IP after 8, CSRF blocked (164.325849ms)
+✔ create, save, conflict, history, rollback (28.476997ms)
+✔ logout clears cookie; unconfigured deployment 404s (1.675449ms)
+✔ default expiry and legacy shape; explicit validated dates; malformed stored expiry fails closed (13.938838ms)
+✔ CIDR allows only included addresses, with compatible empty allowlist and safe invalid handling (1.62558ms)
+✔ idle refresh extends to 30 minutes, recent auth expires, logout generation invalidates both (79.462094ms)
+✔ daily quota refuses extra local writes and coalesces read writes on one daily meter (4.944088ms)
+✔ known login learns one network, new network is audited without a raw address (7.397085ms)
+✔ worker requires step-up for sensitive changes and retains valid credential metadata (167.281098ms)
+✔ read body caps UTF-8 bytes across chunks before JSON decoding completes (11.200718ms)
+✔ KB resources reveal only visible current docs; unknown and other-space are equivalent (267.461344ms)
+✔ KB history is space-filtered metadata and search ranks title plus Chinese fallback (33.567513ms)
+✔ KB lesson/result waits for owner approval before any private inbox write (152.379043ms)
+✔ owner logs in, seeds docs, mints agents (171.24045ms)
+✔ scopes decide which tools exist; spaces hide docs (120.819659ms)
+✔ write needs baseVersion, records author, refuses secrets and foreign spaces (43.943995ms)
+✔ proposal waits for the owner; approve applies it with the agent as author (85.698065ms)
+✔ revoke and rotate cut access at once; bad tokens lock the IP (43.5224ms)
+✔ logout-all kills existing sessions (4.869361ms)
+✔ release guard requires private verified export and never follows redirect (114.797538ms)
+✔ piecewise archive download pins manifest, validates hashes and leaves no damaged finished file (83.202266ms)
+✔ substitutes and reports missing (10.561661ms)
+✔ defaults reference other vars (0.258638ms)
+✔ values are not re-expanded (no injection) (0.138327ms)
+✔ escaped braces stay literal (0.136386ms)
+✔ undeclared variables are missing (0.259958ms)
+✔ variable validation (2.816073ms)
+✔ partials expand, cycles and missing rejected (3.772872ms)
+✔ library loads fixture, injects lessons and partial vars (69.948271ms)
+✔ sensitive scanner (3.419979ms)
+✔ security headers on page (20.328141ms)
+✔ list + detail + render (21.113787ms)
+✔ render input validation (11.231202ms)
+✔ unauthorized writes rejected (39.329076ms)
+✔ unknown / private ids are 404 and errors leak nothing (4.750807ms)
+✔ mcp: initialize, lists, missing args, get (14.333903ms)
+✔ rate limit kicks in per IP (19.61785ms)
+✔ READ_TOKEN gates the private deployment (0.908503ms)
+✔ generate: owner token, template fill, budget, public needs human check (11.92763ms)
+ℹ tests 75
+ℹ suites 0
+ℹ pass 75
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 31650.436551
+```
+
+### node scripts/pentest.mjs
+
+```text
+PASS static: no dynamic HTML assignment sinks
+built 1 prompts -> <checkout>/dist
+{"history":8000,"chunks":78,"sourcePauses":1,"restorePauses":18,"days":20,"combinedMaxWrites":862,"combinedMaxLists":581,"restorePeakOperations":108,"tombstoneRestored":true}
+✔ 8,000 histories with archive and restore sharing synthetic Free account through UTC rollover (19288.544857ms)
+✔ inventory rejects an exhausted list reservation without issuing a single list; follows next UTC day (9.538872ms)
+✔ stale UTC execution clock does not start new source or destination writes (3.146974ms)
+✔ successful source reservation before UTC rollover cannot publish a subsequent dated snapshot (5.638673ms)
+✔ storage provider 429 on the list call preserves inventory checkpoint and receipt stays absent (5.349024ms)
+✔ temporary missing readback never issues receipt and resumes without touching business keys (697.151237ms)
+✔ readback refuses owner content mismatch, forged history metadata and unexpected listed rows without writing repairs (200.173921ms)
+✔ receipt checkpoint write failure does not report success; retry commits the same verified data once (94.028182ms)
+✔ orphan history index blocks a supposedly empty destination before writing (14.904493ms)
+✔ previous finished jobs are unverified until explicitly backfilled with a receipt (174.171664ms)
+✔ a temporarily incomplete prefix listing repeats the inventory rather than freezing a bad count (115.886985ms)
+{"mode":"file","records":2001,"archiveBytes":434016,"chunks":19,"exportRequests":25,"restoredHistory":2000,"exactContentRows":2001,"maxObservedWritesPerAdvance":51,"maxObservedOperationsPerAdvance":106,"taskBudgetPauses":5,"lastUTC":"2026-12-23","writes":3208}
+{"mode":"snapshot","records":2001,"archiveBytes":434016,"chunks":19,"exportRequests":25,"restoredHistory":2000,"exactContentRows":2001,"maxObservedWritesPerAdvance":51,"maxObservedOperationsPerAdvance":106,"taskBudgetPauses":5,"lastUTC":"2026-12-23","writes":3170}
+✔ 2,000 historical versions: archive, isolate, pause, UTC resumes, and compare all records; both sources (5722.784635ms)
+✔ missing / damaged chunk halts file staging or preflight without document writes; non-isolated disabled (6.84036ms)
+✔ duplicate and orphan versions fail preflight without writes to the destination library (2.966748ms)
+✔ a verified dated snapshot is pinned for paused recovery even after original keys expire (4.092105ms)
+✔ owner can abandon only a pre-mutation job and reopen the same source in a fresh job (2.249949ms)
+✔ a missing docs index is not sufficient evidence of an empty isolated destination (1.858103ms)
+✔ real Worker routes: private manifest and chunk, 428 gate, bad query, v2 restore only on isolated Worker (279.625218ms)
+✔ terminally failed prior capture never blocks a newer day from reaching a ready manifest (43.589891ms)
+PASS Worker fetch: owner-only receipt, verification timeout/missing retry, histories and no content in proof
+✔ Worker fetch exposes no receipt before verified readback or without owner session (82.255074ms)
+✔ archive resumes, reads 2,300+ legacy histories across indexes and list pages, and redacts credential hash (567.621878ms)
+✔ archive detects index changes on resume and will not expose partial chunks (31.077218ms)
+✔ archive splits multibyte large records below byte threshold with stable ordering (783.118311ms)
+{"over8MiBBytes":9922349,"records":111,"chunks":10}
+✔ archive exports more than 8 MiB without exceeding a single chunk budget (1115.716063ms)
+✔ archive stream parses UTF-8 across byte splits and preserves signed chunk text (7.267586ms)
+✔ archive stream refuses oversized lines and invalid byte sequences (19.904418ms)
+✔ script can be concatenated into the strict bundled UI (12.869579ms)
+✔ archive includes stale-list indexed history, template feedback and credential metadata only (156.891195ms)
+✔ backup never silently omits absent indexed history or accepts unsupported data (1.629757ms)
+✔ gzip daily snapshot is idempotent, bounded and download retains JSON (153.909057ms)
+✔ token export and session import are isolated; confirmation and fingerprint prevent stale plans (150.230716ms)
+✔ trash hides document and history, preserves versions and restores by base version (49.345868ms)
+✔ import remains no-overwrite if a missing record is created after preview (1.268351ms)
+{"history":197,"records":198,"bytes":25718,"gzipBytes":1904,"method":"file","wouldWrite":200,"status":200,"result":200,"destinationWrites":0}
+{"history":197,"records":198,"bytes":25718,"gzipBytes":1904,"method":"snapshot","wouldWrite":200,"status":200,"result":200,"destinationWrites":0}
+{"applied":200,"plannedWrites":200,"actualWrites":201,"historicalVersionsRestored":197}
+{"history":198,"records":199,"bytes":25848,"gzipBytes":1910,"method":"file","wouldWrite":201,"status":413,"result":"backup_write_limit","destinationWrites":0}
+{"history":198,"records":199,"bytes":25848,"gzipBytes":1910,"method":"snapshot","wouldWrite":201,"status":413,"result":"backup_write_limit","destinationWrites":0}
+✔ documented restore: 200 planned writes passes; 201 stops file and daily snapshot with zero writes (318.636771ms)
+✔ owner catalog: old docs, Chinese body search, tag validation, history and defaults (13.835609ms)
+✔ no session -> nothing (48.808976ms)
+✔ login: wrong password locks IP after 8, CSRF blocked (496.291316ms)
+✔ create, save, conflict, history, rollback (117.710059ms)
+✔ logout clears cookie; unconfigured deployment 404s (5.30861ms)
+✔ default expiry and legacy shape; explicit validated dates; malformed stored expiry fails closed (10.156259ms)
+✔ CIDR allows only included addresses, with compatible empty allowlist and safe invalid handling (5.288979ms)
+✔ idle refresh extends to 30 minutes, recent auth expires, logout generation invalidates both (73.382328ms)
+✔ daily quota refuses extra local writes and coalesces read writes on one daily meter (2.410242ms)
+✔ known login learns one network, new network is audited without a raw address (23.157771ms)
+✔ worker requires step-up for sensitive changes and retains valid credential metadata (235.141103ms)
+✔ read body caps UTF-8 bytes across chunks before JSON decoding completes (25.537818ms)
+✔ KB resources reveal only visible current docs; unknown and other-space are equivalent (380.263522ms)
+✔ KB history is space-filtered metadata and search ranks title plus Chinese fallback (83.790666ms)
+✔ KB lesson/result waits for owner approval before any private inbox write (191.397914ms)
+✔ owner logs in, seeds docs, mints agents (218.936836ms)
+✔ scopes decide which tools exist; spaces hide docs (214.5615ms)
+✔ write needs baseVersion, records author, refuses secrets and foreign spaces (72.092348ms)
+✔ proposal waits for the owner; approve applies it with the agent as author (15.597169ms)
+✔ revoke and rotate cut access at once; bad tokens lock the IP (25.797519ms)
+✔ logout-all kills existing sessions (9.153206ms)
+✔ release guard requires private verified export and never follows redirect (143.122803ms)
+✔ piecewise archive download pins manifest, validates hashes and leaves no damaged finished file (88.432325ms)
+✔ security headers on page (10.374647ms)
+✔ list + detail + render (7.443506ms)
+✔ render input validation (14.489037ms)
+✔ unauthorized writes rejected (14.793326ms)
+✔ unknown / private ids are 404 and errors leak nothing (1.219005ms)
+✔ mcp: initialize, lists, missing args, get (7.293209ms)
+✔ rate limit kicks in per IP (14.160691ms)
+✔ READ_TOKEN gates the private deployment (1.325976ms)
+✔ generate: owner token, template fill, budget, public needs human check (6.520692ms)
+ℹ tests 66
+ℹ suites 0
+ℹ pass 66
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 22287.461352
+```
+
+### npm run lint
+
+```text
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> kata-prompts@0.4.0 lint
+> node scripts/lint.mjs --dir . --public
+
+11 prompts, 6 partials, 0 errors, 0 warnings
+```
+
+### npm run bundle
+
+```text
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> kata-prompts@0.4.0 bundle
+> node scripts/build.mjs --dir . --out dist && esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js
+
+built 11 prompts -> <checkout>/dist
+
+  worker/dist/worker.js  212.3kb
+
+⚡ Done in 52ms
+```
+
+### Chromium / 实际本地 Worker
+
+```text
+PASS 390×844 real Worker: login, file stage, zero-data preflight, confirmation, exact old & current values, visible readback receipt, zero page errors
+```
+
+### Chromium / 暂停与刷新界面
+
+```text
+PASS archive 390px: one verified NDJSON download, streamed stage, separate preflight/consent, pause/reload/continue
+```
+
+### 准确基线 + 独立旧 KV 回滚演练
+
+```text
+PASS local rollback rehearsal: current Worker hides V2 tombstone (404); pinned old Worker + separate pre-change KV returns exact v1; old Worker + V2 KV exposes tombstone to owner (200, incompatible). Zero business-data writes.
+```
