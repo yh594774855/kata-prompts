@@ -9,6 +9,9 @@ const LIMIT = 48;
 const GAP = 1100;
 const WALK = ['d:','h:','a:','p:','i:'];
 const RESUMABLE = ['check','apply','verify','inventory'];
+const INVENTORY_PAGES_PER_INVOCATION=5;
+export const ARCHIVE_RESTORE_LISTS_PER_UTC_DAY=450;
+const CONTROL_CHANGES_PER_UTC_DAY=8;
 const enc = new TextEncoder();
 const size = s => enc.encode(s).length;
 const iso = n => new Date(n).toISOString();
@@ -86,42 +89,53 @@ export async function restoreStatus(env) {
   const s=await readJob(env.FORUM);
   const day=dayOf(Date.now());
   const meter=await get(env.FORUM,'restore2:budget:'+day);
-  const pending=s&&s.stage!=='complete'&&meter?.used>=taskLimit(env) ? {quotaDay:day,detail:'archive_quota_wait'} : {};
+  const maxWrite=meter?.used>=taskLimit(env), maxList=s?.stage==='inventory'&&(meter?.lists??0)+INVENTORY_PAGES_PER_INVOCATION>ARCHIVE_RESTORE_LISTS_PER_UTC_DAY;
+  const pending=s&&s.stage!=='complete'&&(maxWrite||maxList) ? {quotaDay:day,quotaKind:maxWrite?'writes':'lists',detail:'archive_quota_wait'} : {};
   return {enabled:true,autorun:env.ARCHIVE_RESTORE_AUTORUN==='yes',job:view(s,pending)};
 }
 function active(s,id) {
   if (!s || s.id !== id) fail('archive_job_not_found',404);
 }
-function safeWindow(now) { if (now % 86400000 > 86400000-30000) fail('archive_quota_wait',429); }
+function safeWindow(now,clock) {
+  const wall=clock();
+  if(dayOf(wall)!==dayOf(now)||wall%86400000>86400000-30000)fail('archive_quota_wait',429);
+}
+const providerQuota=e=>e?.status===429||e?.code===429||/quota|\b429\b|rate limit|daily.*limit/i.test(String(e?.message));
 function knownError(e) {
   if (e instanceof ArchiveRestoreError) throw e;
-  if (/quota|\b429\b|rate limit/i.test(String(e?.message))) fail('archive_quota_wait',429);
+  if (providerQuota(e)) fail('archive_quota_wait',429);
   fail('archive_write_retry',503);
 }
 // Reservations count worst-case writes, including themselves, and are not refunded when execution is uncertain.
-async function reservation(env,estimate,now) {
-  safeWindow(now);
+async function reservation(env,estimate,now,clock,listEstimate=0) {
+  safeWindow(now,clock);
   const day=dayOf(now), k='restore2:budget:'+day;
-  const meter=await get(env.FORUM,k,{used:0,time:0});
-  if(!Number.isSafeInteger(meter.used)||meter.used<0||!Number.isFinite(meter.time))fail('archive_budget_invalid',409);
-  if (now-meter.time<GAP) fail('archive_wait',429);
-  if (meter.used+estimate>taskLimit(env)) {
-    if(meter.used<taskLimit(env)) {
-      try { await put(env.FORUM,k,{used:taskLimit(env),time:now},{expirationTtl:3*86400}); } catch(e) { knownError(e); }
+  const meter=await get(env.FORUM,k,{used:0,lists:0,time:0}), lists=meter.lists??0;
+  if(!Number.isSafeInteger(meter.used)||meter.used<0||!Number.isSafeInteger(lists)||lists<0||!Number.isFinite(meter.time))fail('archive_budget_invalid',409);
+  if(now-meter.time<GAP)fail('archive_wait',429);
+  if(lists+listEstimate>ARCHIVE_RESTORE_LISTS_PER_UTC_DAY)return 'lists';
+  if(meter.used+estimate>taskLimit(env)) {
+    if(meter.used<taskLimit(env)){
+      try {
+        safeWindow(now,clock);
+        await put(env.FORUM,k,{used:taskLimit(env),lists,time:now},{expirationTtl:3*86400});
+      }catch(e){knownError(e);}
     }
-    return false;
+    return 'writes';
   }
-  try { await put(env.FORUM,k,{used:meter.used+estimate,time:now},{expirationTtl: 3*86400}); }
-  catch(e) { knownError(e); }
-  return true;
+  try {
+    safeWindow(now,clock);
+    await put(env.FORUM,k,{used:meter.used+estimate,lists:lists+listEstimate,time:now},{expirationTtl:3*86400});
+  }catch(e){knownError(e);}
+  return null;
 }
 function paced(s, now) {
   if (s && now-s.touched<GAP) fail('archive_wait',429);
 }
 function progress(s,now) { return { ...s,touched:now }; }
-async function save(env,s,now) { await put(env.FORUM,JOB,progress(s,now)); return {job:view(s)}; }
-const budgetView = (s,now) => ({job:view(s,{quotaDay:dayOf(now),detail:'archive_quota_wait'})});
-export async function startRestore(env, input, now=Date.now()) {
+async function save(env,s,now,clock) { safeWindow(now,clock); await put(env.FORUM,JOB,progress(s,now)); return {job:view(s)}; }
+const budgetView = (s,now,kind='writes') => ({job:view(s,{quotaDay:dayOf(now),quotaKind:kind,detail:'archive_quota_wait'})});
+export async function startRestore(env, input, now=Date.now(), clock=()=>now) {
   if (!restoreEnabled(env)) fail('archive_restore_isolation_required',403);
   if (!input || (typeof input.date === 'string') === (input.manifest !== undefined)) fail('archive_manifest_invalid');
   const manifest = validatedManifest(input.date ? await snapshotManifest(env.FORUM,input.date) : input.manifest);
@@ -135,16 +149,17 @@ export async function startRestore(env, input, now=Date.now()) {
     // First isolated use must not write into a working library. An existing exact rebuild's resume uses the same job id.
     const existing=await Promise.all(['docs','agents','props','auditlog'].map(k=>get(env.FORUM,k,[])));
     if (existing.some(x=>!Array.isArray(x)||x.length>0)) fail('archive_destination_not_empty',409);
+    // Reserve before listing, even when a subsequent check finds an occupied destination.
+    if(await reservation(env,2,now,clock,WALK.length))fail('archive_quota_wait',429);
     // A missing or stale index does not prove that the target is empty.
     const listed=await Promise.all(WALK.map(prefix=>env.FORUM.list({prefix,limit:1})));
     if(listed.some(x=>!Array.isArray(x?.keys)||x.keys.length||!x.list_complete))fail('archive_destination_not_empty',409);
-    if (!(await reservation(env,2,now))) fail('archive_quota_wait',429);
     const batches=manifest.chunks.reduce((n,c)=>n+Math.ceil(c.records/LIMIT),0);
     return save(env,{id,fingerprint,origin:input.date?'snapshot':'file',manifest,uploaded:input.date?m:0,
-      stage:input.date||m===0?'check':'upload',paused:false,batch:0,batches,index:0,offset:0},now);
+      stage:input.date||m===0?'check':'upload',paused:false,batch:0,batches,index:0,offset:0},now,clock);
   });
 }
-export async function uploadRestore(env, input, now=Date.now()) {
+export async function uploadRestore(env, input, now=Date.now(), clock=()=>now) {
   if (!restoreEnabled(env)) fail('archive_restore_isolation_required',403);
   return one(env.FORUM,async()=>{
     const s=await readJob(env.FORUM);active(s,input.id);
@@ -160,11 +175,12 @@ export async function uploadRestore(env, input, now=Date.now()) {
     if(s.stage!=='upload'||s.paused)fail('archive_job_paused',409);
     if(current!==null&&current!==input.chunk)fail('archive_chunk_integrity',409);
     paced(s,now);
-    if(!(await reservation(env,current===null?3:2,now)))return budgetView(s,now);
+    const limited=await reservation(env,current===null?3:2,now,clock);
+    if(limited)return budgetView(s,now,limited);
     try {
-      if(current===null) await env.FORUM.put(key,input.chunk);
+      if(current===null){safeWindow(now,clock);await env.FORUM.put(key,input.chunk);}
       const uploaded=index+1;
-      return await save(env,{...s,uploaded,stage:uploaded===s.manifest.chunks.length?'check':'upload'},now);
+      return await save(env,{...s,uploaded,stage:uploaded===s.manifest.chunks.length?'check':'upload'},now,clock);
     } catch(e) { knownError(e); }
   });
 }
@@ -363,7 +379,7 @@ async function verifyStep(env,s,now){
     let next=s;
     // Keep at most five bounded inventory pages per request. This is important for
     // a small library: crossing its five prefixes should not exhaust the UI rate limit.
-    for(let remaining=5;remaining>0&&next.stage==='inventory';remaining--){
+    for(let remaining=INVENTORY_PAGES_PER_INVOCATION;remaining>0&&next.stage==='inventory';remaining--){
       next=await inventoryPage(env,next,now);
       if(next.verifyIssue)break;
     }
@@ -372,7 +388,7 @@ async function verifyStep(env,s,now){
   const next=s.index===s.manifest.chunks.length?s:await verifyRecords(env,s);
   return next.batch===next.batches?beginInventory(next):next;
 }
-export async function actRestore(env,input,now=Date.now()) {
+export async function actRestore(env,input,now=Date.now(),clock=()=>now) {
   if(!restoreEnabled(env))fail('archive_restore_isolation_required',403);
   return one(env.FORUM,async()=>{
     const s=await readJob(env.FORUM);active(s,input.id);
@@ -383,14 +399,18 @@ export async function actRestore(env,input,now=Date.now()) {
     if(input.op==='pause'&&s.paused||input.op==='continue'&&!s.paused||input.op==='begin'&&(s.paused||s.stage!=='ready'))return {job:view(s)};
     paced(s,now);
     if(input.op==='abandon'&&!['upload','check','ready'].includes(s.stage))fail('archive_cannot_abandon',409);
-    let writes=[], next=s, pin=null;
+    let writes=[], next=s, pin=null, reservedInventory=false;
     if((input.op==='pause'||input.op==='continue')&&env.ARCHIVE_RESTORE_AUTORUN==='yes'){
       const last=await get(env.FORUM,CONTROL);
       if(last&&now-last.time<GAP)fail('archive_wait',429);
-      const paused=input.op==='pause';
+      const paused=input.op==='pause', day=dayOf(now), spent=last?.quotaDay===day?(last.quotaWrites??0):0;
+      if(!Number.isSafeInteger(spent)||spent<0)fail('archive_budget_invalid',409);
+      // Leave a final slot for pause rather than trapping an active job after a resume.
+      if(spent>=CONTROL_CHANGES_PER_UTC_DAY-(paused?0:1))return budgetView(s,now,'controls');
+      safeWindow(now,clock);
       // This is a separate owner control, not the executor checkpoint. Cron never rewrites it.
       // A batch already executing may finish; the next step reads the control before planning.
-      await put(env.FORUM,CONTROL,{id:s.id,paused,time:now});
+      try{await put(env.FORUM,CONTROL,{id:s.id,paused,time:now,quotaDay:day,quotaWrites:spent+1});}catch(e){knownError(e);}
       return {job:view({...s,paused})};
     }
     if(redo)next=beginVerify(s);
@@ -398,8 +418,15 @@ export async function actRestore(env,input,now=Date.now()) {
     else if(input.op==='pause'||input.op==='continue')next={...s,paused:input.op==='pause'};
     else if(input.op==='begin')next=s.batches?{...s,stage:'apply',index:0,offset:0,batch:0}:beginVerify(s);
     else if(['verify','inventory'].includes(s.stage)){
+      if(s.stage==='inventory'){
+        const expectedCalls=s.walk<WALK.length?INVENTORY_PAGES_PER_INVOCATION:0;
+        const limited=await reservation(env,2,now,clock,expectedCalls);
+        if(limited)return budgetView(s,now,limited);
+        reservedInventory=true;
+      }
       try { next=await verifyStep(env,s,now); }
       catch(e){
+        if(providerQuota(e))return budgetView(s,now,s.stage==='inventory'?'lists':'writes');
         if(!(e instanceof ArchiveRestoreError)||!['archive_verification_pending','archive_verification_conflict','archive_chunk_integrity'].includes(e.code))throw e;
         if(s.verifyIssue===e.code)return {job:view(s)};
         next={...s,verifyIssue:e.code};
@@ -414,18 +441,21 @@ export async function actRestore(env,input,now=Date.now()) {
     }
     const estimate=writes.length+2+Number(Boolean(pin));
     if(estimate>150)fail('archive_batch_limit',413);
-    if(!(await reservation(env,estimate,now)))return budgetView(s,now);
+    if(!reservedInventory){
+      const limited=await reservation(env,estimate,now,clock);
+      if(limited)return budgetView(s,now,limited);
+    }
     try {
-      if(pin)await env.FORUM.put(...pin);
-      for(const [key,value,options] of writes) await put(env.FORUM,key,value,options);
-      return await save(env,next,now);
+      if(pin){safeWindow(now,clock);await env.FORUM.put(...pin);}
+      for(const [key,value,options] of writes){safeWindow(now,clock);await put(env.FORUM,key,value,options);}
+      return await save(env,next,now,clock);
     } catch(e){knownError(e);}
   });
 }
 
-export async function restoreCron(env, now=Date.now()) {
+export async function restoreCron(env,now=Date.now(),clock=()=>now) {
   if(!restoreEnabled(env)||env.ARCHIVE_RESTORE_AUTORUN!=='yes')return null;
   const s=await readJob(env.FORUM);
   if(!s||s.paused||!RESUMABLE.includes(s.stage))return null;
-  return actRestore(env,{id:s.id,op:'next'},now);
+  return actRestore(env,{id:s.id,op:'next'},now,clock);
 }

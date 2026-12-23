@@ -4,6 +4,7 @@ import { sha256hex, pad } from './store.mjs';
 const DAY = 86400000;
 export const MAX_ARCHIVE_CHUNK = 1024 * 1024;
 const MAX_STEPS = 108;
+export const SOURCE_LISTS_PER_STEP = 6;
 const MAX_CHUNKS = 4096;
 const FORMAT = 'kata-forum-backup-manifest-v2';
 const PART = 'kata-forum-backup-part-v2';
@@ -101,6 +102,7 @@ async function reader(kv,s) {
     const result={names,set:new Set(names),signature};
     recentHistory.set(slug,result); return result;
   }
+  let listCalls=0;
   async function next() {
     if(s.phase==='complete') return null;
     if(s.phase==='audit') {
@@ -127,6 +129,8 @@ async function reader(kv,s) {
       return {k:h.names[s.historyOffset],consume:()=>s.historyOffset++,indexed:true};
     }
     if(!s.page) {
+      if(listCalls>=SOURCE_LISTS_PER_STEP)return {suspend:true};
+      listCalls++;
       const args={prefix:c+':',limit:48,...(s.cursor?{cursor:s.cursor}:{})};
       const page=await kv.list(args);
       if(!page||!Array.isArray(page.keys)||page.keys.length>48) fail('archive_source_invalid',409);
@@ -184,6 +188,7 @@ export async function snapshotStep(kv,day,now=Date.now()) {
   }
   for(let i=0;i<MAX_STEPS&&s.phase!=='complete';i++) {
     const entry=await next();
+    if(entry?.suspend) break;
     if(!entry?.k) continue;
     const raw=hasOwn(entry,'v')?entry.v:await kv.get(entry.k);
     if(raw===null) {

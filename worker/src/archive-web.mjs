@@ -42,7 +42,8 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     archive_wait:'写入需要间隔。请等两秒再继续，已完成的批次不会丢失。',
     archive_verification_pending:'部分记录尚未读到，核验没有完成。稍等后重试，不会重写资料。',
     archive_verification_conflict:'读回内容或索引不一致，已阻止完成。请保留隔离副本供核对，不要切换线上。',
-    archive_quota_wait:'今天的恢复写入额度已用完，进度已保留。请等 UTC 次日再继续。',
+    archive_quota_wait:'今天留给恢复的写入或目录查询额度用完了。进度已保留，请等 UTC 次日再继续。',
+    archive_snapshot_quota_wait:'今天留给快照的额度用完了。进度已保留，请等 UTC 次日再继续。',
     archive_cron_only:'此环境由定时任务推进；请稍后刷新状态。没有确认的恢复不会自动开始。',
     archive_destination_read_only:'这是隔离恢复副本，不在这里创建快照。',
   };
@@ -161,8 +162,9 @@ export function archiveUi({ el, button, field, fapi, sensitive, ferr }) {
     render();
   }
   async function capture() {
-    await write('snapshot', {});
+    const result=await write('snapshot', {});
     await refresh();
+    if(result.snapshot?.status==='quota'){track(errors.archive_snapshot_quota_wait);return;}
     track('已运行一个快照步骤。完成后日期旁会显示「可下载」；未完成可再点一次。');
   }
   async function prepareDate(date) {

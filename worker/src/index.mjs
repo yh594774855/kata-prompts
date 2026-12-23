@@ -449,7 +449,7 @@ async function handle(req, env) {
 export default {
   async scheduled(controller, env) {
     if (!env.FORUM) return;
-    if(env.ARCHIVE_CRON_MODE==='yes'||env.ARCHIVE_RESTORE_ISOLATED==='yes')return archiveScheduled(env,controller.scheduledTime);
+    if(env.ARCHIVE_CRON_MODE==='yes'||env.ARCHIVE_RESTORE_ISOLATED==='yes')return archiveScheduled(env,Date.now(),Date.now);
     await snapshotBackup(env.FORUM, controller.scheduledTime);
   },
   async fetch(req, env) {
