@@ -16,9 +16,10 @@ function call(env,path,input=null,extra={}) {
   for(const [key,value] of Object.entries(extra))headers.set(key,value);
   return worker.fetch(new Request(origin+path,{method:input?'POST':'GET',headers,body:input?JSON.stringify(input):undefined}),env);
 }
-test('real Worker routes: private manifest and chunk, 428 gate, bad query, v2 restore only on isolated Worker',async()=>{
+test('real Worker routes: private manifest and chunk, 428 gate, bad query, v2 restore only on isolated Worker',async t=>{
   const arch='/api/forum/archive/', admin='/api/kb/archive/';
   const day=new Date().toISOString().slice(0,10);let now=Date.parse(day+'T12:00:00.000Z');
+  t.mock.method(Date,'now',()=>now);
   const src=archiveKV(versionedFixture(2),{now:()=>now});const original=creds(src);
   const env={...original,ARCHIVE_CRON_MODE:'yes'};
   const cookie=(await startSession(env)).split(';')[0];

@@ -117,7 +117,8 @@ test('orphan history index blocks a supposedly empty destination before writing'
   const clock={n:Date.parse(stamp)}, {manifest}=await makeArchive(clock);
   const kv=archiveKV({'i:lost':[{slug:'lost',version:1}]},{now:()=>clock.n,strict:true});
   await assert.rejects(startRestore(setting(kv),{manifest},delay(clock)),e=>e.code==='archive_destination_not_empty');
-  assert.equal(kv.writes,0);
+  assert.equal(contentWrites(kv),0);
+  assert.equal(await kv.get('restore2:job'),null);
 });
 
 test('previous finished jobs are unverified until explicitly backfilled with a receipt',async()=>{
