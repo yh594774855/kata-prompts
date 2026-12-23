@@ -272,7 +272,7 @@ export async function kb(req, env, url, ip, H) {
     }
     if (req.method === 'POST' && (op === 'propose' || op === 'write')) {
       if (await H.limited(env, `agent:${a.id}`, 'write')) return H.err('rate_limited', 429, { 'Retry-After': '60' });
-      const b = await readBody(req, MAX_DOC + 4096, (c, st) => new KbErr(c, st));
+      const b = await readBody(req, MAX_DOC * 3 + 4096, (c, st) => new KbErr(c, st));
       return H.json(op === 'propose' ? await kbPropose(env, a, b || {}) : await kbWrite(env, a, b || {}), op === 'propose' ? 202 : 200);
     }
   } catch (e) {

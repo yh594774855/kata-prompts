@@ -147,7 +147,7 @@ async function forumInner(req, env, url, ip, H, session) {
   }
   if (req.method !== 'POST') return H.err('method_not_allowed', 405);
   if (await H.limited(env, ip, 'write')) return H.err('rate_limited', 429, { 'Retry-After': '60' });
-  const b = await readBody(req, MAX_DOC + 4096, bad);
+  const b = await readBody(req, MAX_DOC * 3 + 4096, bad);
 
   // ---- agents ----
   if (path.startsWith('/agents/')) {
