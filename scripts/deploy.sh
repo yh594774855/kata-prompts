@@ -32,3 +32,6 @@ curl --fail-with-body -sS -m 90 -X PUT "$API/workers/scripts/$NAME" -F "metadata
 # keep workers.dev disabled: the custom domain is the only entry point
 curl --fail-with-body -sS -m 30 -X POST "$API/workers/scripts/$NAME/subdomain" -H 'content-type: application/json' -d '{"enabled":false,"previews_enabled":false}' \
  | python3 -c 'import sys,json;d=json.load(sys.stdin);print("workers.dev off",d["success"],d["errors"]);sys.exit(0 if d["success"] else 1)'
+# v0.4: daily FORUM snapshot (bak: keys, 14-day retention) at 19:00 UTC = 03:00 Beijing
+curl --fail-with-body -sS -m 30 -X PUT "$API/workers/scripts/$NAME/schedules" -H 'content-type: application/json' -d '[{"cron":"0 19 * * *"}]' \
+ | python3 -c 'import sys,json;d=json.load(sys.stdin);print("cron",d["success"],[s.get("cron") for s in d["result"]["schedules"]] if d["success"] else d["errors"]);sys.exit(0 if d["success"] else 1)'
