@@ -10,8 +10,8 @@
     "lint": "node scripts/lint.mjs --dir . --public",
     "build": "node scripts/build.mjs --dir . --out dist",
     "prepare": "git config core.hooksPath .githooks || true",
-    "bundle": "node scripts/build.mjs --dir . --out dist && esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js",
-    "bundle:private": "node scripts/build.mjs --dir . --out dist --include-private && esbuild worker/src/index.mjs --bundle --format=esm --platform=neutral --minify --outfile=server/private-worker.js && node scripts/build.mjs --dir test/fixtures/lib --out dist"
+    "bundle": "node scripts/build.mjs --dir . --out dist && esbuild worker/src/index.mjs --bundle --format=esm --minify-whitespace --minify-syntax --outfile=worker/dist/worker.js",
+    "bundle:private": "node scripts/build.mjs --dir . --out dist --include-private && esbuild worker/src/index.mjs --bundle --format=esm --platform=neutral --minify-whitespace --minify-syntax --outfile=server/private-worker.js && node scripts/build.mjs --dir test/fixtures/lib --out dist"
   },
   "license": "AGPL-3.0-or-later",
   "dependencies": {

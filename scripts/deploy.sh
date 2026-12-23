@@ -10,7 +10,7 @@ API=https://api.cloudflare.com/client/v4/accounts/$ACC
 node scripts/predeploy-snapshot.mjs
 node scripts/lint.mjs --dir "$LIB" --public
 node scripts/build.mjs --dir "$LIB" --out dist
-npx esbuild worker/src/index.mjs --bundle --format=esm --minify --outfile=worker/dist/worker.js --log-level=warning
+npx esbuild worker/src/index.mjs --bundle --format=esm --minify-whitespace --minify-syntax --outfile=worker/dist/worker.js --log-level=warning
 KV_ID=$(cat worker/.kv_id)
 FORUM_KV=$(cat worker/.forum_kv_id 2>/dev/null || true)
 FORUM_BIND=""
