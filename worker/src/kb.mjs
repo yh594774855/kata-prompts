@@ -29,7 +29,12 @@ export async function agentFromReq(req, env, ip) {
   return { agent: a };
 }
 const can = (a, scope) => Array.isArray(a.scopes) && a.scopes.includes(scope);
+// Read and write spaces are separate: `spaces` decides what an agent can see; `writeSpaces` (optional,
+// defaults to `spaces` for older credentials) decides where it may create or change documents.
 const sees = (a, space) => Array.isArray(a.spaces) && (a.spaces.includes('*') || a.spaces.includes(space));
+export const writeSpacesOf = (a) => (Array.isArray(a.writeSpaces) ? a.writeSpaces : (Array.isArray(a.spaces) ? a.spaces : []));
+const writable = (a, space) => { const w = writeSpacesOf(a); return w.includes('*') || w.includes(space); };
+const homeSpace = (a) => writeSpacesOf(a).find((s) => s !== '*') || a.spaces.find((s) => s !== '*') || 'kb';
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
 class KbErr extends Error { constructor(code, status = 400) { super(code); this.code = code; this.status = status; } }
 
@@ -138,10 +143,15 @@ function validate(args, needSlugOnly) {
   if (looksSecret(title, body, args.reason)) throw new KbErr('looks_like_secret'); // never store credentials
   return { slug, title: title.trim(), body, space };
 }
-async function targetSpace(kv, a, slug, space) {
+async function targetSpace(kv, a, slug, space, mode = 'propose') {
   const cur = await getDoc(kv, slug);
-  const sp = cur ? (space || spaceOf(cur)) : (space || (a.spaces.find((s) => s !== '*') || 'kb'));
-  if ((cur && !sees(a, spaceOf(cur))) || !sees(a, sp)) throw new KbErr(cur ? 'not_found' : 'space_not_allowed', cur ? 404 : 403);
+  const sp = cur ? (space || spaceOf(cur)) : (space || homeSpace(a));
+  if (cur && !sees(a, spaceOf(cur))) throw new KbErr('not_found', 404); // invisible == nonexistent
+  if (mode === 'write') {
+    // a readable doc in someone else's space: say so plainly; never move a doc into or out of a space you can't write
+    if (cur && !writable(a, spaceOf(cur))) throw new KbErr('space_not_writable', 403);
+    if (!writable(a, sp)) throw new KbErr(cur ? 'space_not_writable' : 'space_not_allowed', 403);
+  } else if (!sees(a, sp)) throw new KbErr('space_not_allowed', 403); // proposals go to the owner's review queue
   return { cur, sp };
 }
 export async function kbPropose(env, a, args) {
@@ -161,7 +171,7 @@ export async function kbPropose(env, a, args) {
 export async function kbWrite(env, a, args) {
   if (!can(a, 'write')) throw new KbErr('forbidden', 403);
   const v = validate(args);
-  const { cur, sp } = await targetSpace(env.FORUM, a, v.slug, v.space);
+  const { cur, sp } = await targetSpace(env.FORUM, a, v.slug, v.space, 'write');
   if (cur && args.baseVersion !== cur.version) throw new KbErr('conflict', 409); // read first, then write with its version
   await reserveAgentWrite(env, a);
   const r = await saveDoc(env.FORUM, { ...v, space: sp, baseVersion: cur ? cur.version : undefined, author: a.name,
@@ -178,7 +188,7 @@ const TOOLS = [
   { scope: 'read', name: 'kb_search', description: 'Search the shared knowledge base by keywords. Returns up to 20 hits with snippets.', inputSchema: { type: 'object', required: ['query'], properties: { query: { type: 'string', maxLength: 100 }, space: S, tag: S } } },
   { scope: 'read', name: 'kb_get', description: 'Read one document by slug. Returns its content and version (pass that version as baseVersion when writing).', inputSchema: { type: 'object', required: ['slug'], properties: { slug: S } } },
   { scope: 'propose', name: 'kb_propose', description: 'Propose a new document or an edit. The owner reviews it; nothing changes until approved. Never include passwords, keys or tokens.', inputSchema: { type: 'object', required: ['slug', 'title', 'body'], properties: { slug: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,59}$' }, title: { type: 'string', maxLength: 120 }, body: { type: 'string', maxLength: MAX_DOC }, space: S, reason: { type: 'string', maxLength: 500 } } } },
-  { scope: 'write', name: 'kb_write', description: 'Create or update a document directly (versioned; the owner can roll back). For an existing doc pass baseVersion from kb_get. Never include passwords, keys or tokens.', inputSchema: { type: 'object', required: ['slug', 'title', 'body'], properties: { slug: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,59}$' }, title: { type: 'string', maxLength: 120 }, body: { type: 'string', maxLength: MAX_DOC }, space: S, baseVersion: { type: 'integer' }, note: { type: 'string', maxLength: 200 } } } },
+  { scope: 'write', name: 'kb_write', description: 'Create or update a document directly, only in a space you may write (see initialize instructions or GET /api/kb/me; new docs default to your own space). Versioned; the owner can roll back. For an existing doc pass baseVersion from kb_get. Never include passwords, keys or tokens.', inputSchema: { type: 'object', required: ['slug', 'title', 'body'], properties: { slug: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,59}$' }, title: { type: 'string', maxLength: 120 }, body: { type: 'string', maxLength: MAX_DOC }, space: S, baseVersion: { type: 'integer' }, note: { type: 'string', maxLength: 200 } } } },
   { scope: 'read', name: 'kb_history', description: 'Read visible history metadata. Does not return previous document bodies.', inputSchema: { type: 'object', required: ['slug'], properties: { slug: S } } },
   { scope: 'propose', name: 'submit_lesson', description: 'Propose a lesson for a public template. Only the owner can place it in the private inbox.', inputSchema: { type: 'object', required: ['id', 'lesson', 'effect'], properties: { id: S, lesson: { type: 'string', maxLength: 2000 }, from: S, effect: { type: 'string', enum: ['helped','hurt','noise'] }, space: S } } },
   { scope: 'propose', name: 'record_result', description: 'Propose a template result for owner approval (not a direct inbox write).', inputSchema: { type: 'object', required: ['id', 'version', 'metric', 'value'], properties: { id: S, version: S, metric: S, value: { type: 'number' }, note: S, space: S } } },
@@ -194,7 +204,7 @@ async function mcpOne(msg, env, a, H, ip) {
   const ok = (result) => ({ jsonrpc: '2.0', id, result });
   if (method === 'initialize') return ok({ protocolVersion: ['2025-06-18', '2025-03-26', '2024-11-05'].includes(params.protocolVersion) ? params.protocolVersion : '2025-06-18',
     capabilities: { tools: { listChanged: false }, ...(can(a, 'read') ? { resources: {} } : {}) }, serverInfo: { name: 'kata-kb', title: '招式库 共享知识库', version: '0.3.0' },
-    instructions: `You are agent "${a.name}". Search before you ask the user; cite the slug you used. ${NOTICE} Never store secrets here.` });
+    instructions: `You are agent "${a.name}". You can read spaces [${a.spaces.join(', ')}] and write directly only in [${writeSpacesOf(a).join(', ')}]${can(a, 'write') ? ` (new documents default to space "${homeSpace(a)}")` : ''}; elsewhere use kb_propose. Search before you ask the user; cite the slug you used. ${NOTICE} Never store secrets here.` });
   if (method === 'resources/list' || method === 'resources/read') {
     if (!can(a, 'read')) return rpcErr(id, -32601, 'Method not found');
     if (method === 'resources/list') {
@@ -268,7 +278,7 @@ export async function kb(req, env, url, ip, H) {
       if (op === 'docs') { const r = await kbList(env, a, { space: s.get('space') || '', tag: s.get('tag') || '' }); await observeAgentRead(env, a); return H.json(r); }
       if (op === 'doc') { const r = await kbGet(env, a, { slug: s.get('slug') || '' }); await observeAgentRead(env, a); return H.json(r); }
       if (op === 'search') { const r = await kbSearch(env, a, { query: s.get('q') || '', space: s.get('space') || '', tag: s.get('tag') || '' }); await observeAgentRead(env, a); return H.json(r); }
-      if (op === 'me') return H.json({ name: a.name, scopes: a.scopes, spaces: a.spaces });
+      if (op === 'me') return H.json({ name: a.name, scopes: a.scopes, spaces: a.spaces, writeSpaces: writeSpacesOf(a), home: homeSpace(a) });
     }
     if (req.method === 'POST' && (op === 'propose' || op === 'write')) {
       if (await H.limited(env, `agent:${a.id}`, 'write')) return H.err('rate_limited', 429, { 'Retry-After': '60' });

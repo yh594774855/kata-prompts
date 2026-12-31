@@ -27,7 +27,7 @@ export async function checkPassword(pw, spec) {
 }
 const gen = async (kv) => (await kv.get('sessgen')) || '0';
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
-const agentView = (a, usage = null) => ({ id: a.id, name: a.name, scopes: a.scopes, spaces: a.spaces, created: a.created,
+const agentView = (a, usage = null) => ({ id: a.id, name: a.name, scopes: a.scopes, spaces: a.spaces, writeSpaces: Array.isArray(a.writeSpaces) ? a.writeSpaces : a.spaces, created: a.created,
   lastUsed: usage?.lastUsed || a.lastUsed || '', revoked: !!a.revoked, expiresAt: a.expiresAt ?? null, ipRanges: a.ipRanges ?? [],
   expired: expired(a), expiring: !a.revoked && !expired(a) && Date.parse(a.expiresAt) - Date.now() <= 14 * 86400000,
   usage: { reads: usage?.reads || 0, writes: usage?.writes || 0, approximate: true } });
@@ -154,13 +154,14 @@ async function forumInner(req, env, url, ip, H, session) {
     const op = path.slice(8);
     if (op === 'create') {
       const name = str(b.name, 40), scopes = cleanScopes(b.scopes), spaces = cleanSpaces(b.spaces), opts = credentialOptions(b, true);
-      if (!name || !/^[\p{L}\p{N} ._-]{1,40}$/u.test(name.trim()) || !scopes || !scopes.length || !spaces || !opts) return H.err('bad_input', 400);
+      const ws = b.writeSpaces == null || (Array.isArray(b.writeSpaces) && !b.writeSpaces.length) ? undefined : cleanSpaces(b.writeSpaces);
+      if (!name || !/^[\p{L}\p{N} ._-]{1,40}$/u.test(name.trim()) || !scopes || !scopes.length || !spaces || !opts || ws === null) return H.err('bad_input', 400);
       let id; do { id = [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, '0')).join(''); } while (await kv.get(`a:${id}`));
-      const a = { id, name: name.trim(), scopes, spaces, created: new Date().toISOString(), revoked: false, ...opts };
+      const a = { id, name: name.trim(), scopes, spaces, ...(ws ? { writeSpaces: ws } : {}), created: new Date().toISOString(), revoked: false, ...opts };
       const token = await newSecret(a);
       await kv.put(`a:${id}`, JSON.stringify(a));
       await idxAdd(kv, 'agents', id);
-      await audit(kv, 'owner', 'agent_create', `${a.name} ${scopes.join('+')} @${spaces.join(',')}`);
+      await audit(kv, 'owner', 'agent_create', `${a.name} ${scopes.join('+')} @${spaces.join(',')}${ws ? ' w@' + ws.join(',') : ''}`);
       return ok({ ...agentView(a), token }, 201); // shown once, never stored in clear
     }
     const id = str(b.id, 8);
@@ -169,8 +170,10 @@ async function forumInner(req, env, url, ip, H, session) {
     const a = JSON.parse(raw);
     if (op === 'update') {
       const scopes = cleanScopes(b.scopes), spaces = cleanSpaces(b.spaces), opts = credentialOptions(b);
-      if (!scopes || !scopes.length || !spaces || !opts) return H.err('bad_input', 400);
+      const ws = b.writeSpaces === undefined ? undefined : (Array.isArray(b.writeSpaces) && !b.writeSpaces.length ? [] : cleanSpaces(b.writeSpaces));
+      if (!scopes || !scopes.length || !spaces || !opts || ws === null) return H.err('bad_input', 400);
       Object.assign(a, { scopes, spaces }, opts);
+      if (ws !== undefined) { if (ws.length) a.writeSpaces = ws; else delete a.writeSpaces; } // [] = same as read spaces
       await kv.put(`a:${id}`, JSON.stringify(a));
       await audit(kv, 'owner', 'agent_update', `${a.name} ${scopes.join('+')} @${spaces.join(',')}`);
       return ok(agentView(a));

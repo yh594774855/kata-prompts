@@ -47,9 +47,10 @@ function credential(a,id) {
       !a.scopes.every((x)=>['read','write','propose'].includes(x))||!Array.isArray(a.spaces)||
       a.spaces.length>20||!a.spaces.every((x)=>typeof x==='string'&&(x==='*'||/^[a-z0-9][a-z0-9-]{0,29}$/.test(x)))||
       (a.lastUsed!==undefined&&!str(a.lastUsed,40))||(a.expiresAt!=null&&!str(a.expiresAt,40))||
-      (a.ipRanges!==undefined&&(!Array.isArray(a.ipRanges)||a.ipRanges.length>20||a.ipRanges.some((x)=>!str(x,80)))))
+      (a.ipRanges!==undefined&&(!Array.isArray(a.ipRanges)||a.ipRanges.length>20||a.ipRanges.some((x)=>!str(x,80))))||
+      (a.writeSpaces!==undefined&&(!Array.isArray(a.writeSpaces)||!a.writeSpaces.length||a.writeSpaces.length>20||!a.writeSpaces.every((x)=>typeof x==='string'&&(x==='*'||/^[a-z0-9][a-z0-9-]{0,29}$/.test(x))))))
     fail('archive_source_invalid',409);
-  return {id:a.id,name:a.name,scopes:a.scopes,spaces:a.spaces,created:a.created,lastUsed:a.lastUsed||'',revoked:!!a.revoked,
+  return {id:a.id,name:a.name,scopes:a.scopes,spaces:a.spaces,...(Array.isArray(a.writeSpaces)?{writeSpaces:a.writeSpaces}:{}),created:a.created,lastUsed:a.lastUsed||'',revoked:!!a.revoked,
     ...(typeof a.expiresAt === 'string' || a.expiresAt === null ? {expiresAt:a.expiresAt}:{}),
     ...(Array.isArray(a.ipRanges) ? {ipRanges:a.ipRanges}:{}),
   };

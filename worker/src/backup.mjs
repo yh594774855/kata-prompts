@@ -49,7 +49,7 @@ function docRecord(d) {
 }
 function credential(a) {
   return {
-    id: a.id, name: a.name, scopes: a.scopes, spaces: a.spaces, created: a.created,
+    id: a.id, name: a.name, scopes: a.scopes, spaces: a.spaces, ...(Array.isArray(a.writeSpaces) ? { writeSpaces: a.writeSpaces } : {}), created: a.created,
     lastUsed: a.lastUsed || '', revoked: !!a.revoked,
     ...(date(a.expiresAt) || a.expiresAt === null ? { expiresAt: a.expiresAt } : {}),
     ...(Array.isArray(a.ipRanges) ? { ipRanges: a.ipRanges } : {}),
@@ -83,7 +83,9 @@ function records(raw) {
       (value.expiresAt === undefined || value.expiresAt === null || date(value.expiresAt)) &&
       (value.lastUsed === undefined || value.lastUsed === '' || date(value.lastUsed)) &&
       (value.ipRanges === undefined || Array.isArray(value.ipRanges) && value.ipRanges.length <= 20 && value.ipRanges.every((r) => string(r, 128))) &&
-      Object.keys(value).every((k) => ['id','name','scopes','spaces','created','lastUsed','revoked','expiresAt','ipRanges'].includes(k));
+      (value.writeSpaces === undefined || Array.isArray(value.writeSpaces) && value.writeSpaces.length > 0 && value.writeSpaces.length <= 20 &&
+        value.writeSpaces.every((s) => typeof s === 'string' && (s === '*' || SPACE.test(s)))) &&
+      Object.keys(value).every((k) => ['id','name','scopes','spaces','writeSpaces','created','lastUsed','revoked','expiresAt','ipRanges'].includes(k));
     if (PROPOSAL.test(key)) valid = (value?.kind ? templateProposal(value) : docFields(value)) && key === value.key && AGENT.test(value.agent || '') &&
       string(value.agentName, 80) && string(value.reason || '', 500) && date(value.created) &&
       (value.baseVersion === 0 || version(value.baseVersion)) &&

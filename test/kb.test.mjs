@@ -82,3 +82,49 @@ test('logout-all kills existing sessions', async () => {
   await req('/api/forum/logout-all', { cookie, body: {} });
   assert.equal((await req('/api/forum/docs', { cookie })).status, 401);
 });
+test('read spaces and write spaces are separate: everyone reads all, writes only their own', async () => {
+  const r = await req('/api/forum/login', { body: { password: PW } });
+  const ck = r.headers.get('Set-Cookie').split(';')[0];
+  const mk = async (name, spaces, writeSpaces) => (await (await req('/api/forum/agents/create', { cookie: ck, body: { name, scopes: ['read', 'propose', 'write'], spaces, writeSpaces } })).json());
+  const A = await mk('agent-a', ['*'], ['ag-agent-a']);
+  const B = await mk('agent-b', ['*'], ['ag-agent-b']);
+  const boss = await mk('hermes', ['*'], ['*']);
+  assert.deepEqual(A.writeSpaces, ['ag-agent-a']);
+  const me = await (await req('/api/kb/me', { token: A.token })).json();
+  assert.deepEqual(me.writeSpaces, ['ag-agent-a']); assert.equal(me.home, 'ag-agent-a');
+  const w = (tok, args) => rpc(tok, 'tools/call', { name: 'kb_write', arguments: args }).then((x) => x.result.structuredContent);
+  const bDoc = await w(B.token, { slug: 'b-note', title: 'B 心得', body: 'B 做了 X，结果 3/5' });
+  assert.equal(bDoc.space, 'ag-agent-b'); // default = own space
+  // A reads B
+  const g = await rpc(A.token, 'tools/call', { name: 'kb_get', arguments: { slug: 'b-note' } });
+  assert.equal(g.result.structuredContent.content, 'B 做了 X，结果 3/5');
+  assert.ok((await (await req('/api/kb/search?q=' + encodeURIComponent('心得'), { token: A.token })).json()).items.some((d) => d.slug === 'b-note'));
+  // A cannot change B, cannot create in B's or shared space, cannot move B's doc
+  assert.equal((await w(A.token, { slug: 'b-note', title: 'x', body: 'y', baseVersion: 1 })).error, 'space_not_writable');
+  assert.equal((await w(A.token, { slug: 'b-note', title: 'x', body: 'y', baseVersion: 1, space: 'ag-agent-a' })).error, 'space_not_writable');
+  assert.equal((await w(A.token, { slug: 'a-into-b', title: 'x', body: 'y', space: 'ag-agent-b' })).error, 'space_not_allowed');
+  assert.equal((await w(A.token, { slug: 'a-shared', title: 'x', body: 'y', space: 'shared' })).error, 'space_not_allowed');
+  const rest = await req('/api/kb/write', { token: A.token, body: { slug: 'b-note', title: 'x', body: 'y', baseVersion: 1 } });
+  assert.equal(rest.status, 403);
+  assert.equal(JSON.parse(env.FORUM._m.get('d:b-note')).body, 'B 做了 X，结果 3/5');
+  // A writes its own; A can propose to shared (review queue), not write it
+  const aDoc = await w(A.token, { slug: 'a-note', title: 'A 心得', body: 'A v1' });
+  assert.equal(aDoc.space, 'ag-agent-a');
+  assert.equal((await w(A.token, { slug: 'a-note', title: 'A 心得', body: 'A v2', baseVersion: 1 })).version, 2);
+  const p = (await rpc(A.token, 'tools/call', { name: 'kb_propose', arguments: { slug: 'shared-tip', title: '公共经验', body: 'tip', space: 'shared' } })).result.structuredContent;
+  assert.ok(p.queued);
+  assert.equal(env.FORUM._m.get('d:shared-tip'), undefined);
+  // version guard + secret refusal still apply to own space
+  assert.equal((await w(A.token, { slug: 'a-note', title: 'A', body: 'v3', baseVersion: 1 })).error, 'conflict');
+  assert.equal((await w(A.token, { slug: 'a-key', title: 'k', body: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789' })).error, 'looks_like_secret');
+  // boss writes anywhere
+  assert.equal((await w(boss.token, { slug: 'shared-tip2', title: '公共', body: 'ok', space: 'shared' })).space, 'shared');
+  assert.equal((await w(boss.token, { slug: 'b-note', title: 'B 心得', body: '总管修订', baseVersion: 1 })).version, 2);
+  // audit records the actor
+  const log = await (await req('/api/forum/audit', { cookie: ck })).json();
+  assert.ok(log.items.some((x) => x.actor === 'agent-a' && x.action === 'create'));
+  // owner can update write spaces; [] falls back to read spaces
+  const up = await (await req('/api/forum/agents/update', { cookie: ck, body: { id: A.id, scopes: ['read', 'write'], spaces: ['ag-agent-a'], writeSpaces: [] } })).json();
+  assert.deepEqual(up.writeSpaces, ['ag-agent-a']);
+  assert.equal((await req('/api/forum/agents/create', { cookie: ck, body: { name: 'bad', scopes: ['read'], spaces: ['*'], writeSpaces: ['Bad/Space'] } })).status, 400);
+});

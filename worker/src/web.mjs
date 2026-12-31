@@ -363,19 +363,21 @@ async function forumAgents(){
   const name=el('input',{type:'text',placeholder:'智能体名字，如 codex-wangyue',maxlength:'40','aria-label':'智能体名字'});
   const sc=scopeBoxes(['read','propose']);
   const spaces=el('input',{type:'text',value:'kb',maxlength:'200','aria-label':'允许的空间','placeholder':'* 表示全部，或 kb,forum'});
+  const wspaces=el('input',{type:'text',value:'',maxlength:'200','aria-label':'可写的空间','placeholder':'留空=同上；如 ag-codex 只写自己空间'});
   const expiry=el('input',{type:'date','aria-label':'到期日期 UTC，默认 180 天'});
   const ranges=el('input',{type:'text','aria-label':'允许的 CIDR IP 段，逗号分隔',maxlength:'240',placeholder:'留空则不限制 IP'});
   const mk=el('button',{type:'button',onclick:async()=>{mk.disabled=true;try{
-    const r=await sensitive('/agents/create',{name:name.value.trim(),scopes:sc.get(),spaces:listValues(spaces.value),...(expiry.value?{expiresAt:expiry.value}:{}),ipRanges:listValues(ranges.value)});
+    const r=await sensitive('/agents/create',{name:name.value.trim(),scopes:sc.get(),spaces:listValues(spaces.value),...(listValues(wspaces.value).length?{writeSpaces:listValues(wspaces.value)}:{}),...(expiry.value?{expiresAt:expiry.value}:{}),ipRanges:listValues(ranges.value)});
     name.value='';showToken(r.name,r.token);st.textContent='已生成，请复制一次性凭证。';await renderList();
   }catch(e){st.textContent=ferr(e);}finally{mk.disabled=false;}}},'生成凭证');
   const ul=el('ul',{class:'lessons'});
   async function renderList(){let x;try{x=await fapi('/agents');}catch(e){st.textContent=ferr(e);return;}ul.replaceChildren();
     for(const a of x.items){const s2=scopeBoxes(a.scopes);const sp2=el('input',{type:'text',value:a.spaces.join(','),maxlength:'200','aria-label':a.name+' 的空间'});
+      const ws2=el('input',{type:'text',value:(a.writeSpaces||a.spaces).join(','),maxlength:'200','aria-label':a.name+' 可写的空间'});
       const ex2=el('input',{type:'date','aria-label':a.name+' 到期日期 UTC',value:a.expiresAt?.slice(0,10)||''});
       const ip2=el('input',{type:'text','aria-label':a.name+' CIDR IP 段',maxlength:'240',value:(a.ipRanges||[]).join(', ')});
       const save=button('保存权限',async()=>{save.disabled=true;try{
-        const data={id:a.id,scopes:s2.get(),spaces:listValues(sp2.value),ipRanges:listValues(ip2.value)};
+        const data={id:a.id,scopes:s2.get(),spaces:listValues(sp2.value),writeSpaces:listValues(ws2.value),ipRanges:listValues(ip2.value)};
         if(ex2.value)data.expiresAt=ex2.value;
         await sensitive('/agents/update',data);await renderList();st.textContent='已更新 '+a.name;
       }catch(e){st.textContent=ferr(e);}finally{save.disabled=false;}});
@@ -384,9 +386,9 @@ async function forumAgents(){
       const del=el('button',{type:'button',class:'danger',onclick:async()=>{if(!confirm('删除 '+a.name+'？'))return;try{await sensitive('/agents/delete',{id:a.id});renderList();}catch(e){st.textContent=ferr(e);}}},'删除');
       ul.append(el('li',{class:a.revoked?'hurt':'helped'},el('strong',null,a.name+(a.revoked?'（已吊销）':'')),' · 最近使用 '+ts(a.lastUsed)+' · 创建 '+ts(a.created),a.expiring?el('p',{class:'warn'},'14 天内到期'):null,
        el('p',null,'到期 '+(a.expiresAt?ts(a.expiresAt):'未设置')+' · 最近 7 天读 '+(a.usage?.reads??0)+' 次 / 写 '+(a.usage?.writes??0)+' 次（近似）'),
-       s2.box,field('允许的空间（* 表示全部）',sp2),field('到期日期（UTC）',ex2),field('允许的 CIDR IP 段',ip2),el('div',{class:'bar'},save,rot,rev,del)));}
+       s2.box,field('可读的空间（* 表示全部）',sp2),field('可写的空间（留空=同可读）',ws2),field('到期日期（UTC）',ex2),field('允许的 CIDR IP 段',ip2),el('div',{class:'bar'},save,rot,rev,del)));}
     if(!x.items.length)ul.append(el('li',null,'还没有智能体。'));}
-  shell('#/forum/~agents',el('p',null,'每个智能体一把独立凭证：只给需要的权限和空间，用不着了就吊销。凭证只保存哈希，丢了就换新的。'),el('h3',null,'新建智能体'),name,sc.box,el('label',{class:'hint'},'允许的空间'),spaces,el('div',{class:'bar'},field('到期（默认 180 天）',expiry),field('限制 IP（可选）',ranges)),el('div',{class:'bar'},mk),st,tokenBox,el('h3',null,'已有智能体'),ul);
+  shell('#/forum/~agents',el('p',null,'每个智能体一把独立凭证：只给需要的权限和空间，用不着了就吊销。凭证只保存哈希，丢了就换新的。'),el('h3',null,'新建智能体'),name,sc.box,el('label',{class:'hint'},'可读的空间'),spaces,el('label',{class:'hint'},'可写的空间（写/改只限这些；留空=同可读）'),wspaces,el('div',{class:'bar'},field('到期（默认 180 天）',expiry),field('限制 IP（可选）',ranges)),el('div',{class:'bar'},mk),st,tokenBox,el('h3',null,'已有智能体'),ul);
   await renderList();
 }
 async function forumReview(msg){
