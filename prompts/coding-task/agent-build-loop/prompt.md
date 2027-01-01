@@ -58,6 +58,23 @@ acceptance:
   - Every milestone has a command that proves it
   - Criteria are verbatim, not paraphrased
   - No unfilled placeholders after rendering
+use_when: 要让编程智能体从零自主搭一个会被评审或打分的项目时，作为开工第一条提示用。它把首条命令、先读清单、原文评审标准、规模目标、硬约束和带验收的里程碑写在一起。还要求智能体做自查审计、排时间计划、管理会话。适合黑客松、赏金赛、课程作业这类长时间无人值守的构建。
+keywords:
+  - 编程智能体
+  - 自主开发
+  - 开工提示
+  - 首轮提示
+  - 里程碑
+  - 参赛项目
+  - 黑客松
+  - coding agent
+  - kickoff
+  - build loop
+  - milestones
+  - self-review
+related:
+  - coding-task/requirement-spec
+  - review/readonly-code-review
 license: CC-BY-NC-SA-4.0
 ---
 You are building "{{PROJECT}}". Goal: {{GOAL}}. Quality over speed; be ambitious about scope, strict about correctness.

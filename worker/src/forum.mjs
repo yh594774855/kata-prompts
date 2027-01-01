@@ -7,7 +7,7 @@
 // CSRF: SameSite=Strict + same Origin + custom header.
 import { looksSecret, SLUG, SPACE, MAX_DOC, pad, today, randId, sha256hex, meta, spaceOf, getDoc, listAll, allDocs, saveDoc, audit, readBody, idxAdd, idxDel, idxGet } from './store.mjs';
 import { cleanTags, selectDocuments } from './catalog.mjs';
-import { SCOPES } from './kb.mjs';
+import { SCOPES, extraOf, applySupersedes } from './kb.mjs';
 import { backupRoute, latestSnapshot } from './backup.mjs';
 import { forumArchive } from './archive-routes.mjs';
 import { credentialOptions, expired, usageFor, noteLogin, startSession, readSession, renewSession, recentCookie, recentlyAuthenticated, invalidSessionCookie } from './guard.mjs';
@@ -216,9 +216,15 @@ async function forumInner(req, env, url, ip, H, session) {
 
       if (b.body !== undefined && (typeof b.body !== 'string' || b.body.length > MAX_DOC || looksSecret(b.body))) return H.err('bad_input', 400);
       if (p.baseVersion && !(await getDoc(kv,p.slug))) return H.err('conflict',409);
+      // v0.5: the owner's approval is what may make a shared rule confirmed; replaced docs are marked after the save
+      const targets = [];
+      for (const s of Array.isArray(p.supersedes) ? p.supersedes : []) { const d = SLUG.test(s) && s !== p.slug ? await getDoc(kv, s) : null; if (d) targets.push(d); }
+      const extra = {};
+      for (const k of ['level', 'expires', 'source', 'supersedes']) if (p[k] !== undefined) extra[k] = k === 'supersedes' ? targets.map((d) => d.slug) : p[k];
       const r = await saveDoc(kv, { slug: p.slug, title: p.title, body: b.body ?? p.body, baseVersion: p.baseVersion, space: p.space, author: p.agentName,
-        note: `审核通过：${p.agentName}${p.reason ? ' · ' + p.reason.slice(0, 60) : ''}`, create: true });
+        note: `审核通过：${p.agentName}${p.reason ? ' · ' + p.reason.slice(0, 60) : ''}`, create: true, extra });
       if (r.error) return H.err(r.error, r.status);
+      if (targets.length) { try { await applySupersedes(kv, p.slug, targets, 'owner'); } catch { /* the approved doc is saved; a changed target can be superseded again */ } }
       await kv.delete(key);
       await idxDel(kv, 'props', key);
       await audit(kv, 'owner', 'approve', `${p.agentName} → ${p.slug} v${r.doc.version}`);
@@ -241,12 +247,14 @@ async function forumInner(req, env, url, ip, H, session) {
   if (tags === null) return H.err('bad_tags', 400);
   const space = b.space == null || b.space === '' ? null : str(b.space, 30);
   if (b.space && (!space || !SPACE.test(space))) return H.err('bad_space', 400);
+  let extra;
+  try { extra = extraOf({ level: b.level, expires: b.expires, source: b.source }, slug); } catch (e) { return H.err(e.code || 'bad_input', 400); }
   if (path === '/create') {
     if (await getDoc(kv, slug)) return H.err('exists', 409);
     const title = str(b.title, 120);
     if (!title || !title.trim()) return H.err('bad_title', 400);
     if (b.body !== undefined && str(b.body,MAX_DOC) === null) return H.err('bad_input',400);
-    const r = await saveDoc(kv, { slug, tags, title: title.trim(), body: str(b.body, MAX_DOC) || '', space: space || 'kb', author: 'owner', note: '新建', create: true });
+    const r = await saveDoc(kv, { slug, tags, title: title.trim(), body: str(b.body, MAX_DOC) || '', space: space || 'kb', author: 'owner', note: '新建', create: true, extra });
     if(r.error) return H.err(r.error,r.status);
     await audit(kv, 'owner', 'create', slug);
     return ok(meta(r.doc), 201);
@@ -257,7 +265,7 @@ async function forumInner(req, env, url, ip, H, session) {
   if (path === '/save') {
     const title = str(b.title, 120), text = str(b.body, MAX_DOC);
     if (!title || !title.trim() || text == null) return H.err('bad_input', 400);
-    const r = await saveDoc(kv, { slug, tags, title: title.trim(), body: text, space: space || spaceOf(cur), baseVersion: cur.version, author: 'owner', note: str(b.note, 200) || '网页编辑' });
+    const r = await saveDoc(kv, { slug, tags, title: title.trim(), body: text, space: space || spaceOf(cur), baseVersion: cur.version, author: 'owner', note: str(b.note, 200) || '网页编辑', extra });
     if (r.error) return H.err(r.error,r.status);
     if (r.prev) await audit(kv, 'owner', 'save', `${slug} v${r.doc.version}`);
     return ok(meta(r.doc));

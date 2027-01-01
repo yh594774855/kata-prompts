@@ -42,6 +42,20 @@ acceptance:
   - First section answers the question in 3 lines or fewer
   - Every table cell that states a fact has a link or a "not found"
   - Unverified claims are only in the Unverified section
+use_when: 要做一份有结论、有出处的深度调研或选型对比时用。答案先行，接着是每格都带来源链接的对比表。然后写方法和未决问题，没核实的说法单独放一节并标清楚。适合选工具、比方案、写决策依据。
+keywords:
+  - 调研报告
+  - 深度调研
+  - 选型
+  - 对比
+  - 证据
+  - 来源
+  - 结论先行
+  - research
+  - report
+  - comparison
+  - sources
+related: []
 license: CC-BY-NC-SA-4.0
 ---
 Research question: {{QUESTION}}

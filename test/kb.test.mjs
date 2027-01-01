@@ -32,7 +32,7 @@ test('owner logs in, seeds docs, mints agents', async () => {
 });
 test('scopes decide which tools exist; spaces hide docs', async () => {
   const t1 = (await rpc(reader.token, 'tools/list')).result.tools.map((t) => t.name);
-  assert.deepEqual(t1.sort(), ['kb_get', 'kb_history', 'kb_list', 'kb_search']);
+  assert.deepEqual(t1.sort(), ['kb_changes', 'kb_context', 'kb_get', 'kb_history', 'kb_list', 'kb_search']);
   const t2 = (await rpc(writer.token, 'tools/list')).result.tools.map((t) => t.name);
   assert.ok(t2.includes('kb_write') && t2.includes('kb_propose'));
   const s = await rpc(reader.token, 'tools/call', { name: 'kb_search', arguments: { query: 'plan' } });
@@ -111,7 +111,9 @@ test('read spaces and write spaces are separate: everyone reads all, writes only
   const aDoc = await w(A.token, { slug: 'a-note', title: 'A 心得', body: 'A v1' });
   assert.equal(aDoc.space, 'ag-agent-a');
   assert.equal((await w(A.token, { slug: 'a-note', title: 'A 心得', body: 'A v2', baseVersion: 1 })).version, 2);
-  const p = (await rpc(A.token, 'tools/call', { name: 'kb_propose', arguments: { slug: 'shared-tip', title: '公共经验', body: 'tip', space: 'shared' } })).result.structuredContent;
+  const noSource = (await rpc(B.token, 'tools/call', { name: 'kb_propose', arguments: { slug: 'shared-tip', title: '公共经验', body: 'tip', space: 'shared' } })).result.structuredContent;
+  assert.equal(noSource.error, 'source_required'); // v0.5: shared proposals must say where they came from
+  const p = (await rpc(A.token, 'tools/call', { name: 'kb_propose', arguments: { slug: 'shared-tip', title: '公共经验', body: 'tip', space: 'shared', source: 'task: demo' } })).result.structuredContent;
   assert.ok(p.queued);
   assert.equal(env.FORUM._m.get('d:shared-tip'), undefined);
   // version guard + secret refusal still apply to own space

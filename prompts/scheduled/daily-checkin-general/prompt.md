@@ -61,6 +61,19 @@ acceptance:
   - Success path sends no message
   - Failure message is one or two lines with numbered options
   - No credentials in the prompt body
+use_when: 要设一个每天自动到某网站签到的定时任务时用。用已登录的浏览器会话，随机延迟后点签到，读出奖励和余额并记日志。成功时不打扰用户，只有需要人处理时才发消息。
+keywords:
+  - 每日签到
+  - 签到
+  - 定时任务
+  - 自动化
+  - 领额度
+  - 浏览器
+  - daily check-in
+  - scheduled
+  - automation
+related:
+  - browser-op/browser-task
 license: CC-BY-NC-SA-4.0
 ---
 Goal: do the daily check-in on {{SITE}}. {{WHY}}

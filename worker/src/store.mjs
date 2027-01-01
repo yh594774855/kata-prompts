@@ -6,6 +6,10 @@
 //   a:<agentId>            agent credential record (only a SHA-256 of the secret is stored)
 //   p:<ts>:<rand>          proposals from agents waiting for the owner
 //   log:<inverted ts>:<r>  audit log (newest first when listed)
+//   dmeta                  v0.5 metadata index of every doc (no bodies) for kb_list/kb_changes/kb_context;
+//                          derived data: rebuilt from d:* when missing or marked stale, and by the daily cron
+// Optional v0.5 doc fields (older docs simply lack them): level confirmed|unverified|report (absent =
+// unverified), expires (date), source (task/commit/URL), supersedes [slug], superseded_by slug.
 export const SLUG = /^[a-z0-9][a-z0-9-]{1,59}$/;
 export const SPACE = /^[a-z0-9][a-z0-9-]{0,29}$/;
 export const MAX_DOC = 200000;
@@ -28,6 +32,77 @@ export const spaceOf = (d) => d.space || 'forum';
 export const meta = (d) => ({ slug: d.slug, title: d.title, space: spaceOf(d), version: d.version, updated: d.updated,
   tags: d.tags || [], size: d.body.length, note: d.note || '', author: d.author || 'owner' });
 
+export const LEVELS = ['confirmed', 'unverified', 'report'];
+export const EXTRA_FIELDS = ['level', 'expires', 'source', 'supersedes', 'superseded_by'];
+const REPORT_TTL = 14 * 86400000;
+// one plain line from the start of a document, for lists and the context pack
+export function summarize(body, max = 140) {
+  let fence = false;
+  for (const raw of String(body || '').split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('```')) { fence = !fence; continue; }
+    if (fence || !line || /^(#|\||---|===|<)/.test(line)) continue;
+    const text = line.replace(/^([-*+>]|\d+[.)])\s+/, '').replace(/[*_`]+/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
+    if (text.length >= 6) return text.length > max ? text.slice(0, max - 1) + '…' : text;
+  }
+  return '';
+}
+export function staleOf(d, now = Date.now()) {
+  if (d.expires && Date.parse(d.expires) < now) return true;
+  return (d.level || 'unverified') === 'report' && Date.parse(d.updated || 0) + REPORT_TTL < now;
+}
+// API view: meta() plus the v0.5 fields (kept out of meta() so history index rows keep their old shape)
+export function docMeta(d, now = Date.now()) {
+  const m = { ...meta(d), level: d.level || 'unverified', summary: d.summary ?? summarize(d.body) };
+  for (const k of ['expires', 'source', 'supersedes', 'superseded_by']) if (d[k] != null && d[k] !== '') m[k] = d[k];
+  if (staleOf(d, now)) m.stale = true;
+  return m;
+}
+const indexEntry = (d, rev, prev) => {
+  const e = { title: d.title, space: spaceOf(d), version: d.version, updated: d.updated, tags: d.tags || [], size: (d.body || '').length,
+    author: d.author || 'owner', summary: summarize(d.body), rev };
+  for (const k of EXTRA_FIELDS) if (d[k] != null && d[k] !== '') e[k] = d[k];
+  if (d.deletedAt) e.deleted = true;
+  const ps = prev && prev.space !== e.space ? prev.space : prev?.ps;
+  if (ps && ps !== e.space) e.ps = ps; // a reader who could see the old space learns it left
+  return e;
+};
+const sameEntry = (a, b) => { const x = { ...a }, y = { ...b }; delete x.rev; delete y.rev; delete x.ps; delete y.ps; return JSON.stringify(x) === JSON.stringify(y); };
+export async function loadMetaIndex(kv) {
+  const raw = await kv.get('dmeta');
+  const idx = raw ? JSON.parse(raw) : null;
+  return idx && idx.v === 1 && !idx.stale && idx.docs ? idx : rebuildMetaIndex(kv, idx);
+}
+// Full rebuild from d:* (one read per doc). Unchanged docs keep their rev, so sync cursors stay valid.
+export async function rebuildMetaIndex(kv, old) {
+  if (old === undefined) { const raw = await kv.get('dmeta'); old = raw ? JSON.parse(raw) : null; }
+  const prevDocs = old && old.v === 1 && old.docs ? old.docs : {};
+  const rev = Math.max((old?.rev || 0) + 1, Date.now());
+  const slugs = new Set(JSON.parse((await kv.get('docs')) || '[]'));
+  for (const k of await listAll(kv, 'd:', 1000)) slugs.add(k.slice(2));
+  for (const s of Object.keys(prevDocs)) slugs.add(s);
+  const docs = {};
+  let changed = !old || old.v !== 1 || !!old.stale;
+  for (const slug of [...slugs].sort()) {
+    const d = await getDoc(kv, slug, true);
+    const prev = prevDocs[slug];
+    const e = d ? indexEntry(d, rev, prev) : (prev ? { ...prev, deleted: true, rev } : null);
+    if (!e) continue;
+    if (prev && sameEntry(prev, e)) docs[slug] = prev;
+    else { docs[slug] = e; changed = true; }
+  }
+  const idx = { v: 1, rev: changed ? rev : (old?.rev || rev), docs };
+  if (changed) await kv.put('dmeta', JSON.stringify(idx));
+  return idx;
+}
+async function indexDoc(kv, d) {
+  const raw = await kv.get('dmeta');
+  const idx = raw ? JSON.parse(raw) : null;
+  if (!idx || idx.v !== 1 || idx.stale || !idx.docs) return; // rebuilt on next read
+  idx.rev = Math.max(idx.rev + 1, Date.now());
+  idx.docs[d.slug] = indexEntry(d, idx.rev, idx.docs[d.slug]);
+  await kv.put('dmeta', JSON.stringify(idx));
+}
 export async function getDoc(kv, slug, includeDeleted = false) {
   const v = await kv.get(`d:${slug}`);
   const d = v ? JSON.parse(v) : null;
@@ -42,6 +117,7 @@ export async function putDoc(kv, prev, next) {
     await kv.put(`i:${prev.slug}`, JSON.stringify(idx.slice(0, 500)));
   }
   await kv.put(`d:${next.slug}`, JSON.stringify(next));
+  try { await indexDoc(kv, next); } catch { /* derived index; the daily rebuild repairs it */ }
 }
 export async function listAll(kv, prefix, max = 5000) {
   const keys = []; let cursor;
@@ -59,14 +135,22 @@ export async function allDocs(kv) {
   for (const slug of slugs) { const d = await getDoc(kv, slug); if (d) out.push(d); }
   return out;
 }
-// one save path for owner edits, approved proposals and agent writes
-export async function saveDoc(kv, { slug, title, body, space, tags, baseVersion, author, note, create }) {
+// one save path for owner edits, approved proposals and agent writes.
+// extra: v0.5 fields; undefined keeps the current value, null or '' removes it.
+function withExtra(d, cur, extra = {}) {
+  for (const k of EXTRA_FIELDS) {
+    const v = extra[k] !== undefined ? extra[k] : cur?.[k];
+    if (v == null || v === '' || (Array.isArray(v) && !v.length)) delete d[k]; else d[k] = v;
+  }
+  return d;
+}
+export async function saveDoc(kv, { slug, title, body, space, tags, baseVersion, author, note, create, extra }) {
   const cur = await getDoc(kv, slug, true);
   if (cur?.deletedAt) return { error: 'not_found', status: 404 };
   const now = new Date().toISOString();
   if (!cur) {
     if (!create) return { error: 'not_found', status: 404 };
-    const d = { slug, title, body, space: space || 'kb', tags: tags || [], version: 1, updated: now, author, note: note || '新建' };
+    const d = withExtra({ slug, title, body, space: space || 'kb', tags: tags || [], version: 1, updated: now, author, note: note || '新建' }, null, extra);
     await putDoc(kv, null, d);
     const idx = JSON.parse((await kv.get('docs')) || '[]');
     if (!idx.includes(slug)) { idx.push(slug); await kv.put('docs', JSON.stringify(idx)); }
@@ -74,8 +158,10 @@ export async function saveDoc(kv, { slug, title, body, space, tags, baseVersion,
   }
   if (baseVersion !== undefined && baseVersion !== cur.version) return { error: 'conflict', status: 409, current: cur.version };
   const sp = space || spaceOf(cur);
-  if (title === cur.title && body === cur.body && sp === spaceOf(cur) && JSON.stringify(tags ?? cur.tags ?? []) === JSON.stringify(cur.tags || [])) return { doc: cur, status: 200 };
-  const d = { slug, title, body, space: sp, tags: tags ?? cur.tags ?? [], version: cur.version + 1, updated: now, author, note: note || '编辑' };
+  const d = withExtra({ slug, title, body, space: sp, tags: tags ?? cur.tags ?? [], version: cur.version + 1, updated: now, author, note: note || '编辑' }, cur, extra);
+  const same = title === cur.title && body === cur.body && sp === spaceOf(cur) && JSON.stringify(d.tags) === JSON.stringify(cur.tags || []) &&
+    EXTRA_FIELDS.every((k) => JSON.stringify(d[k] ?? null) === JSON.stringify(cur[k] ?? null));
+  if (same) return { doc: cur, status: 200 };
   await putDoc(kv, cur, d);
   return { doc: d, status: 200, prev: cur };
 }

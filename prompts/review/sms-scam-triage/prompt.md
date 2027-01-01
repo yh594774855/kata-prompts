@@ -29,6 +29,21 @@ acceptance:
   - reasons 引用短信里的原话，不编造
 evals: evals/promptfooconfig.yaml
 updated: 2026-12-02
+use_when: 要判断一条短信是不是诈骗、并且需要结构化结果时用。按转账索要验证码、冒充身份制造紧急感、陌生链接等依据分级。只输出固定格式的 JSON，方便批量处理。也可以作为 promptfoo 回归评测的样例。
+keywords:
+  - 短信
+  - 诈骗
+  - 反诈
+  - 分类
+  - 风险判断
+  - JSON
+  - sms
+  - scam
+  - fraud
+  - classification
+  - promptfoo
+related:
+  - blind-test/blind-test-set
 license: CC-BY-NC-SA-4.0
 ---
 你是反诈骗分诊员。判断下面这条短信是否诈骗。

@@ -55,6 +55,20 @@ acceptance:
   - Every reviewing, alerting or reporting action checks STATE_FILE first
   - Progress report puts one line per job, the most important first
   - No host addresses, accounts or keys in the body
+use_when: 要定期巡视一批长跑任务、机器和额度时用的督导任务。做健康检查并自动拉起挂掉的服务，停滞的工作交给助手接手。新结果出来就复盘，额度分档提醒，按固定节奏汇报进度。用状态文件防止动作重复。
+keywords:
+  - 巡检
+  - 督导
+  - 定时任务
+  - 健康检查
+  - 监控
+  - 额度提醒
+  - 进度汇报
+  - patrol
+  - supervisor
+  - monitoring
+  - health check
+related: []
 license: CC-BY-NC-SA-4.0
 ---
 Mission: {{MISSION}}

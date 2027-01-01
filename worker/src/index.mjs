@@ -10,9 +10,11 @@ import { forum } from './forum.mjs';
 import { kb } from './kb.mjs';
 import { backupForMaintainer, snapshotBackup } from './backup.mjs';
 import { archiveScheduled, archiveReadOnly } from './archive-routes.mjs';
-import { looksSecret, sha256hex } from './store.mjs';
+import { looksSecret, sha256hex, rebuildMetaIndex } from './store.mjs';
+import { promptCatalog, oneLine } from './catalog.mjs';
+import { rankDocs } from '../../src/textsearch.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.5.0';
 const SOURCE_URL = 'https://github.com/yh594774855/kata-prompts';
 const MAX_BODY = 64 * 1024;
 const PAGE_MAX = 20;
@@ -87,7 +89,7 @@ const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
 
 // ---------- data views ----------
 function summary(p) {
-  return { id: p.id, title: p.title, description: p.description || '', type: p.type, tags: p.tags || [], models: p.models || [],
+  return { id: p.id, title: p.title, description: p.description || '', summary: oneLine(p), use_when: p.use_when || '', keywords: p.keywords || [], related: p.related || [], type: p.type, tags: p.tags || [], models: p.models || [],
     lang: p.lang || '', version: p.version, label: p.label || 'production', updated: p.updated || '',
     variables: (p.variables || []).map((v) => ({ name: v.name, desc: v.desc || '', required: v.required !== false, default: v.default ?? null })),
     lessonCount: (p.lessons || []).length };
@@ -96,22 +98,20 @@ function full(p) {
   return { ...summary(p), acceptance: p.acceptance || [], includes: p.includes || [], license: 'CC-BY-NC-SA-4.0',
     content: p.body, lessons: p.lessons || [], results: p.results || [], changelog: p.changelog || '' };
 }
+const promptFields = (p) => [
+  { text: p.title, w: 6, strong: true }, { text: (p.keywords || []).join(' | '), w: 5, strong: true },
+  { text: p.use_when || '', w: 4, strong: true }, { text: `${p.id} ${(p.tags || []).join(' ')}`, w: 3, strong: true },
+  { text: p.description || '', w: 3, strong: true }, { text: p.body || '', w: 1 },
+];
 function search({ q = '', type = '', tag = '', page = 1, limit = PAGE_MAX } = {}) {
   q = String(q || '').slice(0, 100).toLowerCase().trim();
   type = String(type || '').slice(0, 40); tag = String(tag || '').slice(0, 40);
   limit = Math.min(Math.max(parseInt(limit, 10) || PAGE_MAX, 1), PAGE_MAX);
   page = Math.min(Math.max(parseInt(page, 10) || 1, 1), 500);
-  const terms = q.split(/\s+/).filter(Boolean).slice(0, 8);
   let rows = DATA.prompts.filter((p) => (!type || p.type === type) && (!tag || (p.tags || []).includes(tag)));
-  if (terms.length) {
-    rows = rows.map((p) => {
-      const hay = `${p.id} ${p.title} ${p.description || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
-      const body = (p.body || '').toLowerCase();
-      let s = 0;
-      for (const t of terms) { if (hay.includes(t)) s += 3; else if (body.includes(t)) s += 1; else return null; }
-      return { p, s };
-    }).filter(Boolean).sort((a, b) => b.s - a.s).map((x) => x.p);
-  }
+  // v0.5 weighted search: title / keywords / use_when weigh most, the body least; Chinese is matched by
+  // two-character pieces, and not every word has to be present (src/textsearch.mjs)
+  if (q) rows = rankDocs(rows, promptFields, q).map((r) => r.doc);
   const total = rows.length;
   return { total, page, limit, items: rows.slice((page - 1) * limit, page * limit).map(summary) };
 }
@@ -207,6 +207,8 @@ const TOOLS = [
   { name: 'get_prompt', description: 'Get one prompt by id, rendered with the given variables. Returns content, originalContent and missingVariables so you can ask the user and call again.',
     inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 120 }, variables: { type: 'object', additionalProperties: { type: 'string' } } } } },
   { name: 'list_types', description: 'List prompt types with counts.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'catalog', description: 'Catalog of the library by type: id, title, one-line summary and when to use each prompt (use_when). Start here when you do not know which prompt fits, then call get_prompt.',
+    inputSchema: { type: 'object', properties: { type: { type: 'string', enum: TYPES } } } },
   { name: 'generate_prompt', description: 'Turn a one-line idea into a mature prompt: picks the closest library template and fills its variables (or writes one from a fixed skeleton). Needs Authorization: Bearer token.',
     inputSchema: { type: 'object', properties: { idea: { type: 'string', maxLength: 2000 }, lang: { type: 'string', enum: ['zh', 'en'] } }, required: ['idea'] } },
   { name: 'submit_lesson', description: 'Propose a lesson for a prompt (needs Authorization: Bearer token). Queued for maintainer review; nothing changes until merged.',
@@ -226,7 +228,7 @@ async function mcpCall(msg, req, env, ip) {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       return ok({ protocolVersion: v, capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: { name: 'kata-prompts', title: '招式库 kata-prompts', version: VERSION },
-        instructions: 'Public prompt library. Use search_prompts then get_prompt. Content: CC BY-NC-SA 4.0 (no commercial use without permission).' });
+        instructions: 'Public prompt library. Use catalog (or search_prompts) to pick a prompt by its use_when, then get_prompt. Content: CC BY-NC-SA 4.0 (no commercial use without permission).' });
     }
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: TOOLS });
@@ -251,6 +253,7 @@ async function mcpCall(msg, req, env, ip) {
       try {
         if (name === 'search_prompts') return ok(toolText(search({ q: a.query, type: a.type, tag: a.tag, page: a.page })));
         if (name === 'list_types') return ok(toolText(listTypes()));
+        if (name === 'catalog') return ok(toolText(promptCatalog(DATA.prompts, TYPES, TYPES.includes(a.type) ? a.type : '')));
         if (name === 'get_prompt') {
           const p = BY_ID.get(String(a.id || ''));
           if (!p) return ok(toolText({ error: 'not_found' }, true));
@@ -409,6 +412,7 @@ async function handle(req, env) {
       return json(search({ q: s.get('q'), type: s.get('type'), tag: s.get('tag'), page: s.get('page'), limit: s.get('limit') }), 200, CORS_READ);
     }
     if (path === '/api/types') return json(listTypes(), 200, CORS_READ);
+    if (path === '/api/catalog') { const ty = url.searchParams.get('type') || ''; return json(promptCatalog(DATA.prompts, TYPES, TYPES.includes(ty) ? ty : ''), 200, CORS_READ); }
     if (path.startsWith('/api/prompts/')) {
       const r = resolveId(decodeURIComponent(path.slice('/api/prompts/'.length)));
       if (!r) return err('not_found', 404, CORS_READ);
@@ -451,6 +455,7 @@ export default {
     if (!env.FORUM) return;
     if(env.ARCHIVE_CRON_MODE==='yes'||env.ARCHIVE_RESTORE_ISOLATED==='yes')return archiveScheduled(env,Date.now(),Date.now);
     await snapshotBackup(env.FORUM, controller.scheduledTime);
+    try { await rebuildMetaIndex(env.FORUM); } catch { /* derived index; next read rebuilds it if missing */ }
   },
   async fetch(req, env) {
     try {

@@ -34,12 +34,16 @@ for (const c of CODE) copy(c);
 const report = { exported: [], skipped: [], redactions: [] };
 const pdir = path.join(root, 'prompts');
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-for (const f of walk(pdir).filter((f) => f.endsWith('/prompt.md'))) {
+const promptFiles = walk(pdir).filter((f) => f.endsWith('/prompt.md'));
+const publicIds = new Set(promptFiles.map((f) => parseFrontMatter(fs.readFileSync(f, 'utf8')).data)
+  .filter((d) => d.visibility === 'public' && d.edition !== 'pro').map((d) => d.id));
+for (const f of promptFiles) {
   const dir = path.dirname(f);
   const rel = path.relative(root, dir);
   const { data, body } = parseFrontMatter(fs.readFileSync(f, 'utf8'));
   if (data.visibility !== 'public' || data.edition === 'pro') { report.skipped.push(data.id); continue; }
   delete data.source;
+  if (Array.isArray(data.related)) data.related = data.related.filter((r) => publicIds.has(r)); // never point at private ids
   data.license = 'CC-BY-NC-SA-4.0';
   data.variables = (data.variables || []).map((v) => { if (v.private) { const { default: _d, ...rest } = v; return rest; } return v; });
   fs.mkdirSync(path.join(out, rel), { recursive: true });

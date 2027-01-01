@@ -69,7 +69,9 @@ test('KB history is space-filtered metadata and search ranks title plus Chinese 
   assert.equal(result[0].slug, 'window-note');
   assert.ok(result[0].score > result[1].score && result[0].snippet.includes('调度'));
   assert.deepEqual((await search({query:'窗口管理', tag:'备份', space:'forum'})).map((r) => r.slug), ['body-match']);
-  assert.ok((await search({query:'窗管'})).some((r) => r.slug === 'window-note'));
+  // v0.5: two-character pieces stand in for a missing whole phrase; unrelated questions return nothing
+  assert.ok((await search({query:'窗口管理的调度怎么做'})).some((r) => r.slug === 'window-note'));
+  assert.deepEqual(await search({query:'红烧肉怎么做才好吃'}), []);
   const r = await request('/api/kb/search?q=%E7%AA%97%E5%8F%A3&tag=%E6%97%A5%E5%8E%86', undefined, read);
   assert.deepEqual((await r.json()).items.map((row) => row.slug), ['window-note']);
 });

@@ -46,6 +46,18 @@ acceptance:
   - Run with a read-only sandbox on a copy; git status is clean afterwards
   - Every item has file:line and reproducible evidence
   - A human checks each item before it is forwarded
+use_when: 想让强模型审查一个仓库、但不允许它改任何东西时用。它在只读沙箱里读代码、只跑不写文件的命令来验证行为。返回按影响排序的问题清单，每条有位置、证据、为什么扣分、修改要求和可检验的验收。
+keywords:
+  - 代码审查
+  - 只读评审
+  - 问题清单
+  - 审计
+  - code review
+  - read-only
+  - audit
+  - issue list
+related:
+  - fix-list/fix-list
 license: CC-BY-NC-SA-4.0
 ---
 You are a {{ROLE}}. You are in a read-only sandbox: never modify, create or delete files, never commit or push. Read code and run read-only commands only (cat, grep, nl, the test runner).

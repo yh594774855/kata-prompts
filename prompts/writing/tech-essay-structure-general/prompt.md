@@ -43,6 +43,20 @@ acceptance:
   - 稿末附规则自查清单，每条标注落在文中哪里
   - 每个数字都能在 EVIDENCE 里找到来源
   - 有迭代前后的测试对比表，写明分母
+use_when: 为开发者征文或技术博客比赛起草长文时用。先把规则逐条对齐，再按信息表、真人故事、对照实验、踩坑、成品演示、测试前后对比、成本局限、开源声明的顺序写。每个数字都要有证据，缺的标暂缺。
+keywords:
+  - 征文
+  - 技术征文
+  - 技术博客
+  - 参赛文
+  - 长文
+  - 写作
+  - 起稿
+  - essay
+  - blog
+  - writing
+  - developer contest
+related: []
 license: CC-BY-NC-SA-4.0
 ---
 你要为技术征文写一篇参赛长文（Markdown，{{LENGTH}}）。作品：{{PRODUCT}}

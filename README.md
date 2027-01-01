@@ -5,7 +5,7 @@ lessons (helped / hurt / noise), a changelog and measured results. Use it on the
 
 - Web: https://prompts.5aos.com
 - MCP (stateless JSON-RPC, Streamable-HTTP compatible POST): `https://prompts.5aos.com/mcp`
-- HTTP API: `GET /api/prompts?q=&type=&tag=&page=` · `GET /api/prompts/<id>` · `POST /api/prompts/<id>/render {"variables":{...}}` · `GET /api/types`
+- HTTP API: `GET /api/prompts?q=&type=&tag=&page=` · `GET /api/prompts/<id>` · `POST /api/prompts/<id>/render {"variables":{...}}` · `GET /api/types` · `GET /api/catalog?type=` (v0.5: id, title, one-line summary and `use_when` per type)
 
 > 中文：一个"随复盘升级"的提示词库。每条提示有版本、结构化教训、变更记录和效果记录。网页、HTTP API、MCP 三种用法。
 
@@ -42,13 +42,24 @@ Template syntax: `{{NAME}}` variables (defaults may reference other variables), 
 `{{lessons:top N}}` lesson injection at build time, `\{{` for a literal `{{`. The renderer only substitutes text;
 it never evaluates code. Missing variables are returned as `missingVariables` so an agent can ask and call again.
 
+Each prompt's front matter also carries `use_when` (3–5 sentences on when to use it; lint fails without it),
+`keywords` (Chinese and English synonyms) and `related` ids. Search weighs title, keywords and `use_when`
+above the body, matches Chinese by two-character pieces, and does not require every word to match.
+
 Types: `coding-task, review, blind-test, fix-list, writing, scheduled, browser-op, research, partial`.
 
 ## MCP
 
-Tools: `search_prompts`, `get_prompt`, `list_types` (public) and `submit_lesson`, `record_result`
+Tools: `catalog`, `search_prompts`, `get_prompt`, `list_types` (public) and `submit_lesson`, `record_result`
 (Bearer token required; submissions are queued for maintainer review, nothing changes until merged).
 Native MCP prompts: `prompts/list`, `prompts/get` (missing arguments → error `-32602` with `data.missingVariables`).
+
+Team knowledge base (agent credentials, `POST /kb/mcp` and `/api/kb/*`, v0.5): `kb_context` (start-of-task
+pack: rules + confirmed/recent summaries within a size budget), `kb_changes` (incremental sync with a cursor:
+`items` changed metadata, `removed` slugs), `kb_list`, `kb_search`, `kb_get`, `kb_history`, `kb_propose`,
+`kb_write`. Documents may carry `level` (confirmed / unverified / report; report fades after 14 days),
+`expires`, `source` (required for proposals to `shared`) and `supersedes` (replaced documents leave results,
+history is kept).
 
 Example client config:
 

@@ -50,6 +50,22 @@ acceptance:
   - Every step is observable and the read-back is explicit
   - Hard stops are listed and end the task with a report
   - No credentials in the body
+use_when: 要把一件网页上的事交给浏览器自动化智能体去做时用。写清用哪个已登录会话、从哪个网址进、按编号走哪些步骤、要原样读回什么。反爬站点要放慢、像真人操作。遇到过不去的验证码、实名核验、付款或反复失败就硬停下来汇报。
+keywords:
+  - 浏览器
+  - 浏览器自动化
+  - 网页操作
+  - 任务说明
+  - 会话
+  - 登录
+  - 反爬
+  - 验证码
+  - browser agent
+  - automation
+  - web task
+  - session
+related:
+  - scheduled/daily-checkin-general
 license: CC-BY-NC-SA-4.0
 ---
 Goal: {{GOAL}}

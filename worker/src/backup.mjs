@@ -41,11 +41,20 @@ function docFields(d) {
     string(d.body, MAX_DOC) && (d.space === undefined || (typeof d.space === 'string' && SPACE.test(d.space))) &&
     (d.tags === undefined || (Array.isArray(d.tags) && d.tags.length <= 20 && d.tags.every((x) => string(x, 40))));
 }
+// v0.5 optional evidence fields (absent on older records)
+function docExtra(d) {
+  return (d.level === undefined || ['confirmed','unverified','report'].includes(d.level)) &&
+    (d.expires === undefined || (string(d.expires, 40) && date(d.expires))) &&
+    (d.source === undefined || (string(d.source, 300) && !/[\u0000-\u001f\u007f]/.test(d.source))) &&
+    (d.supersedes === undefined || (Array.isArray(d.supersedes) && d.supersedes.length <= 5 && d.supersedes.every((s) => typeof s === 'string' && SLUG.test(s)))) &&
+    (d.superseded_by === undefined || (typeof d.superseded_by === 'string' && SLUG.test(d.superseded_by)));
+}
 function docRecord(d) {
   return docFields(d) && version(d.version) && date(d.updated) &&
     (d.author === undefined || string(d.author, 80)) && (d.note === undefined || string(d.note, 400)) &&
     (d.deletedAt === undefined || d.deletedAt === null || date(d.deletedAt)) &&
-    Object.keys(d).every((k) => ['slug','title','body','space','tags','version','updated','author','note','deletedAt'].includes(k));
+    docExtra(d) &&
+    Object.keys(d).every((k) => ['slug','title','body','space','tags','version','updated','author','note','deletedAt','level','expires','source','supersedes','superseded_by'].includes(k));
 }
 function credential(a) {
   return {
@@ -89,7 +98,8 @@ function records(raw) {
     if (PROPOSAL.test(key)) valid = (value?.kind ? templateProposal(value) : docFields(value)) && key === value.key && AGENT.test(value.agent || '') &&
       string(value.agentName, 80) && string(value.reason || '', 500) && date(value.created) &&
       (value.baseVersion === 0 || version(value.baseVersion)) &&
-      Object.keys(value).every((k) => ['key','agent','agentName','slug','title','body','space','tags','reason','baseVersion','created','kind','payload'].includes(k));
+      docExtra(value) && value.superseded_by === undefined &&
+      Object.keys(value).every((k) => ['key','agent','agentName','slug','title','body','space','tags','reason','baseVersion','created','kind','payload','level','expires','source','supersedes'].includes(k));
     if (!valid || !secretFree(value)) refuse('invalid_backup');
   }
   return entries.sort(([a], [b]) => a.localeCompare(b, 'en'));
@@ -283,6 +293,7 @@ export async function applyImport(kv, plan, now = Date.now()) {
       author: 'owner', note: '从备份恢复' };
     await kv.put(key, JSON.stringify(next));
   }
+  if (entries.some(([key]) => key.startsWith('d:')) || plan.docChanges.length) await kv.put('dmeta', JSON.stringify({ v: 1, stale: true })); // rebuilt on next read
   return plan.summary;
 }
 

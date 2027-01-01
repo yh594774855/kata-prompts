@@ -28,6 +28,22 @@ acceptance:
   - 新旧版并排截图不看标题也能一眼分出，至少 3 个诊断项由命中变未命中
   - 灰度截图层级清楚，每屏只有一个实心主按钮
   - 375px 宽下正文 ≥18px、点击区 ≥48px、对比度达标，200% 放大不溢出
+use_when: 生成式工具做出来的网页或界面一眼看着像 AI 做的、想改得像真人设计时用。先按两批默认特征清单诊断，再用两遍法定方向。按 Refactoring UI 理层级，中文排版参照 clreq，给老年用户的还要过适老化硬指标。附验收标准和出处。
+keywords:
+  - UI
+  - 界面
+  - 去AI味
+  - 网页设计
+  - 排版
+  - 适老化
+  - 改版
+  - 前端
+  - design
+  - redesign
+  - typography
+  - accessibility
+related:
+  - coding-task/aigc-contest-entry-general
 license: CC-BY-NC-SA-4.0
 ---
 请按下面的「UI 去 AI 味打法」改版 {{PAGE}}（使用人群：{{AUDIENCE}}）。先按 A 逐条诊断并列出命中项，再按 B 写方向 token、出 2–3 个刻意不同的方向给我选，选定后按 C–F 改，最后按 G 验收并附新旧并排截图。只写实测到的结果，没测的写「未验」。

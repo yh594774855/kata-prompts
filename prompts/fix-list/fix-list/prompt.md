@@ -42,6 +42,21 @@ acceptance:
   - Starts with verified facts, not the tool's own claims
   - Every item is checkable; ranked by impact; at most 15 items per round
   - No hidden test items quoted
+use_when: 自己复测完一个版本、要把问题发给写代码的工具或开发者修一轮时用。开头写你亲自核实过的事实，按模块分组列问题。每条写现象、要求和验收。最后要求贴测试输出并推送提交。
+keywords:
+  - 修复清单
+  - 修改清单
+  - 问题清单
+  - 返工
+  - 迭代
+  - 复测
+  - fix list
+  - bug list
+  - iteration
+  - QA
+related:
+  - review/readonly-code-review
+  - coding-task/requirement-spec
 license: CC-BY-NC-SA-4.0
 ---
 I cloned {{COMMIT}} myself: {{VERIFIED}}. Hold-out check: {{HOLDOUT_SUMMARY}}.

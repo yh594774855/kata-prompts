@@ -11,6 +11,13 @@ const args = process.argv.slice(2);
 const dir = path.resolve(args.includes('--dir') ? args[args.indexOf('--dir') + 1] : '.');
 const pub = args.includes('--public');
 const { prompts, partials, errors, warnings } = loadLibrary(dir);
+// v0.5 index: every prompt says when to use it; related ids must resolve inside this library
+const ids = new Set(prompts.map((p) => p.id));
+for (const p of prompts) {
+  if (typeof p.meta.use_when !== 'string' || p.meta.use_when.trim().length < 20) errors.push(`${p.id}: use_when missing (3-5 sentences on when to use this prompt)`);
+  if (!Array.isArray(p.meta.keywords) || !p.meta.keywords.length) warnings.push(`${p.id}: keywords missing`);
+  for (const r of p.meta.related || []) if (r === p.id || !ids.has(r)) errors.push(`${p.id}: related "${r}" is not another prompt in this library`);
+}
 if (pub) {
   for (const p of prompts) {
     if (p.meta.visibility !== 'public') errors.push(`${p.id}: visibility must be public in the public repo`);

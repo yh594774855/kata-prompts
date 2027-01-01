@@ -29,6 +29,20 @@ acceptance:
   - 第一步结束时没有任何文件被改动
   - 每处改动都有备份和一句理由
   - 安全、权限、业务硬约束和用户明确偏好一条不删
+use_when: 换了更强的模型以后，想给 AGENTS.md、CLAUDE.md、skills、记忆和配置里的旧规则做一次体检时用。先只读盘点所有影响助手行为的规则。逐条判断它是在给旧模型补短板，还是在表达真实需求。给出保留、精简、改写、删除的报告和 diff，确认后先备份再改。
+keywords:
+  - 规则文件
+  - AGENTS.md
+  - CLAUDE.md
+  - 提示词瘦身
+  - 换模型
+  - 体检
+  - 精简
+  - rules audit
+  - agent rules
+  - prompt cleanup
+related:
+  - coding-task/safe-change
 license: CC-BY-NC-SA-4.0
 ---
 你现在运行在 {{NEW_MODEL}} 上。下面这些规则很多是为 {{OLD_MODEL}} 的短板写的，放到更强的模型上可能反而拖慢你。请做一次体检。

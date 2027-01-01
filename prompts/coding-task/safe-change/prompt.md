@@ -40,6 +40,22 @@ acceptance:
   - 每个结论都带文件:行号或命令输出作为依据
   - diff 只落在已确认的范围内，没有顺手的格式化和改名
   - 变更说明里没跑过的测试明确写「未执行」
+use_when: 让 AI 编程助手修改业务复杂的老项目、又怕它乱改时用。先只读分析调用链并等你确认，再按最小修改原则动手。改完换成审查者身份挑自己的错，全程不假设不存在的方法和字段。最后交一份带回滚方案、如实标注测试状态的变更说明。
+keywords:
+  - 老项目
+  - 遗留代码
+  - 最小修改
+  - 安全改动
+  - 先看后改
+  - 防幻觉
+  - 自查
+  - legacy code
+  - minimal diff
+  - safe change
+  - anti-hallucination
+related:
+  - review/agent-rules-audit
+  - review/readonly-code-review
 license: CC-BY-NC-SA-4.0
 ---
 任务：{{TASK}}

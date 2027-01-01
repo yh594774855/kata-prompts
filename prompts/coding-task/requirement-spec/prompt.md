@@ -53,6 +53,20 @@ acceptance:
   - Each requirement is falsifiable by a command or a screenshot
   - Ambiguous inputs have a written policy or a "flag, don't guess" rule
   - A private hold-out test set exists and is NOT in this spec
+use_when: 要把整个项目交给一个编码工具独立完成、自己只写需求时用。按目标、限制、形态与交互、验收四部分写，需求编号且可测。评分权重写在前面，边界情况和不许瞎猜的规则写清楚。验收要能被一条命令或一张截图证伪。
+keywords:
+  - 需求规格
+  - 需求文档
+  - 验收标准
+  - 编号需求
+  - 编码工具
+  - spec
+  - requirements
+  - acceptance criteria
+  - PRD
+related:
+  - fix-list/fix-list
+  - coding-task/agent-build-loop
 license: CC-BY-NC-SA-4.0
 ---
 Create a public repository {{REPO_NAME}} (MIT, with LICENSE) and build "{{PRODUCT}}". Review criteria: {{SCORING}}. Write docs/architecture.md first and implement exactly that, in small commits; end every commit message with `{{COMMIT_TRAILER}}`. If something is unclear, decide according to this spec and keep going; do not stop to ask.
