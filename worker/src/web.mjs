@@ -149,7 +149,7 @@ const LEVEL_ZH={confirmed:'已确认',unverified:'未验证',report:'一次性�
 function kbBadges(x){const b=[el('span',{class:'tag lv-'+(LEVEL_ZH[x.level]?x.level:'unverified')},LEVEL_ZH[x.level]||'未验证')];if(x.superseded_by)b.push(el('span',{class:'tag kb-warn'},'已被 '+x.superseded_by+' 取代'));if(x.stale)b.push(el('span',{class:'tag kb-warn'},x.level==='report'?'已过时（报告超 14 天）':'已过期'));if(x.expires&&!x.stale)b.push(el('span',{class:'tag'},'有效至 '+String(x.expires).slice(0,10)));return b;}
 function slugList(v){return String(v||'').split(/[,，\\s]+/).map(x=>x.trim()).filter(Boolean);}
 const ts=s=>s?s.slice(0,16).replace('T',' ')+' UTC':'从未';
-const ACT_ZH={login:'登录',agent_create:'新建凭证',agent_update:'改权限',agent_revoke:'吊销',agent_restore:'恢复',agent_rotate:'换新凭证',agent_delete:'删除凭证',propose:'提议',approve:'采纳',reject:'拒绝',write:'智能体修改',create:'新建文章',save:'保存',rollback:'回滚',logout_all:'所有设备退出'};
+const ACT_ZH={login:'登录',agent_create:'新建凭证',agent_update:'改权限',agent_revoke:'吊销',agent_restore:'恢复',agent_rotate:'换新凭证',agent_delete:'删除凭证',propose:'提议',approve:'采纳',reject:'拒绝',write:'智能体修改',create:'新建文章',save:'保存',rollback:'回滚',logout_all:'所有设备退出',oauth_approve:'OAuth 授权',oauth_token:'OAuth 发令牌',oauth_revoke:'OAuth 断开',oauth_code_replay:'OAuth 授权码重放(已撤销)'};
 const SCOPE_ZH={read:'读',propose:'提议（需我审核）',write:'直接写'};
 const backHome=()=>el('p',null,el('a',{href:'#/',class:'wide-target'},'← 返回模板库'));
 function tabs(cur){const t=[['#/forum','文档'],['#/forum/~agents','智能体凭证'],['#/forum/~review','待审核'],['#/forum/~backup','备份与回收站'],['#/forum/~log','操作记录'],['#/forum/~help','接入说明']];return el('nav',{class:'tabs'},t.map(([h,n])=>el('a',{href:h,class:h===cur?'on':null,'aria-current':h===cur?'page':null},n)));}

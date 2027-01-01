@@ -1,6 +1,6 @@
 {
   "name": "kata-prompts",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "招式库 · personal prompt library with lessons loop: web + HTTP API + MCP",
   "directories": {
     "test": "test"

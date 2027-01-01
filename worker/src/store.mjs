@@ -181,7 +181,7 @@ export async function audit(kv, actor, action, detail = '') {
 const SECRET_RES = [
   /\bsk-[A-Za-z0-9_-]{20,}/, /\bgh[pousr]_[A-Za-z0-9]{30,}/, /\bgithub_pat_[A-Za-z0-9_]{40,}/, /\bAKIA[0-9A-Z]{16}\b/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bxox[baprs]-[A-Za-z0-9-]{10,}/, /\beyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}/,
-  /\bkb_[0-9a-f]{8}_[A-Za-z0-9_-]{30,}/, /\bAIza[0-9A-Za-z_-]{35}\b/, /\b(?:cfut|cfat)_[A-Za-z0-9]{30,}/,
+  /\bkb_[0-9a-f]{8}_[A-Za-z0-9_-]{30,}/, /\bkb[roc]_[A-Za-z0-9_-]{30,}/, /\bgm1\.[A-Za-z0-9_-]{30,}/, /\bAIza[0-9A-Za-z_-]{35}\b/, /\b(?:cfut|cfat)_[A-Za-z0-9]{30,}/,
   /(?:password|passwd|pwd|密码|口令)\s*[:=：]\s*\S{6,}/i,
 ];
 export const looksSecret = (...texts) => texts.some((t) => typeof t === 'string' && SECRET_RES.some((r) => r.test(t)));

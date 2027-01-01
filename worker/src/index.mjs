@@ -8,13 +8,14 @@ import { PAGE_HTML, APP_JS, APP_CSS } from './web.mjs';
 import { generate } from './generate.mjs';
 import { forum } from './forum.mjs';
 import { kb } from './kb.mjs';
+import { oauth } from './oauth.mjs';
 import { backupForMaintainer, snapshotBackup } from './backup.mjs';
 import { archiveScheduled, archiveReadOnly } from './archive-routes.mjs';
 import { looksSecret, sha256hex, rebuildMetaIndex } from './store.mjs';
 import { promptCatalog, oneLine } from './catalog.mjs';
 import { rankDocs } from '../../src/textsearch.mjs';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const SOURCE_URL = 'https://github.com/yh594774855/kata-prompts';
 const MAX_BODY = 64 * 1024;
 const PAGE_MAX = 20;
@@ -336,11 +337,14 @@ async function handle(req, env) {
   const url = new URL(req.url);
   const path = url.pathname;
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
-  if (path.length > 300 || url.search.length > 600) return err('uri_too_long', 414);
+  const isOauth = path.startsWith('/oauth/') || path.startsWith('/.well-known/');
+  // Gemini's OAuth state alone is ~1,400 characters, so only the authorization endpoint takes a long query
+  if (path.length > 300 || url.search.length > (path === '/oauth/authorize' ? 6000 : 600)) return err('uri_too_long', 414);
   // anti brute force: 5 wrong Bearer tokens from one IP in a day locks that IP out of every token-gated call
   const archiveMaintainer=path.startsWith('/api/kb/archive/');
   const isKb = path === '/kb/mcp' || (path.startsWith('/api/kb/') && path !== '/api/kb/backup' && !archiveMaintainer);
-  if (req.headers.get('Authorization') && env.INBOX && !isKb) { // kb.mjs keeps its own lockout for agent credentials
+  // OAuth token/revoke/register carry client credentials (Basic), checked in oauth.mjs; admin-approve uses ADMIN_TOKEN and is counted here
+  if (req.headers.get('Authorization') && env.INBOX && !isKb && !(isOauth && path !== '/oauth/admin-approve')) { // kb.mjs keeps its own lockout for agent credentials
     const fk = `authfail:${new Date().toISOString().slice(0, 10)}:${ip}`;
     const fails = Number((await env.INBOX.get(fk)) || 0);
     if (fails >= 5) return err('locked_out', 429, { 'Retry-After': '86400' });
@@ -348,6 +352,7 @@ async function handle(req, env) {
       await env.INBOX.put(fk, String(fails + 1), { expirationTtl: 172800 });
   }
 
+  if (isOauth) return oauth(req, env, url, ip, { json, err, respond, limited, verifyTurnstile, adminAuthorized });
   if(archiveMaintainer){
     if(req.method!=='GET')return err('method_not_allowed',405);
     if(!adminAuthorized(req,env))return err('unauthorized',401,{'WWW-Authenticate':'Bearer'});
@@ -372,7 +377,7 @@ async function handle(req, env) {
     if (path === '/' || path === '/index.html') return respond(PAGE_HTML, 200, 'text/html; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
     if (path === '/app.js') return respond(APP_JS, 200, 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
     if (path === '/app.css') return respond(APP_CSS, 200, 'text/css; charset=utf-8', { 'Cache-Control': 'public, max-age=300' });
-    if (path === '/robots.txt') return respond('User-agent: *\nDisallow: /api/\nDisallow: /mcp\n', 200, 'text/plain; charset=utf-8');
+    if (path === '/robots.txt') return respond('User-agent: *\nDisallow: /api/\nDisallow: /mcp\nDisallow: /kb/\nDisallow: /oauth/\n', 200, 'text/plain; charset=utf-8');
     if (path === '/config.json') return json({ turnstileSiteKey: env.TURNSTILE_SITEKEY || '', generate: !!env.AI && env.PUBLIC_GEN === 'on' });
     if (path === '/healthz') return json({ ok: true, version: VERSION, prompts: DATA.count });
     if (path === '/source') return respond(null, 302, 'text/plain', { Location: SOURCE_URL });
