@@ -5,7 +5,7 @@
 // Secrets (Worker secrets, never in code): FORUM_PW = "pbkdf2$<iter>$<salt b64>$<hash b64>", FORUM_SESSION_KEY.
 // Session: HttpOnly __Host- cookie, HMAC-signed with a KV generation counter (bump it = sign out everywhere).
 // CSRF: SameSite=Strict + same Origin + custom header.
-import { looksSecret, SLUG, SPACE, MAX_DOC, pad, today, randId, sha256hex, meta, spaceOf, getDoc, listAll, allDocs, saveDoc, audit, readBody, idxAdd, idxDel, idxGet } from './store.mjs';
+import { looksSecret, SLUG, SPACE, MAX_DOC, pad, today, randId, sha256hex, meta, docMeta, staleOf, spaceOf, getDoc, listAll, allDocs, saveDoc, audit, readBody, idxAdd, idxDel, idxGet } from './store.mjs';
 import { cleanTags, selectDocuments } from './catalog.mjs';
 import { SCOPES, extraOf, applySupersedes } from './kb.mjs';
 import { backupRoute, latestSnapshot } from './backup.mjs';
@@ -102,7 +102,7 @@ async function forumInner(req, env, url, ip, H, session) {
   if (req.method === 'GET') {
     const s = url.searchParams;
     if (path === '/me') return ok({ ok: true });
-    if (path === '/docs') return ok({ items: selectDocuments(await allDocs(kv), s).map(meta).sort((a, b) => (a.updated < b.updated ? 1 : -1)) });
+    if (path === '/docs') return ok({ items: selectDocuments(await allDocs(kv), s).map((d) => docMeta(d)).sort((a, b) => (a.updated < b.updated ? 1 : -1)) });
     if (path === '/dashboard') {
       const ids = await idxGet(kv, 'agents');
       const props = await idxGet(kv, 'props');
@@ -128,7 +128,7 @@ async function forumInner(req, env, url, ip, H, session) {
     }
     const slug = s.get('slug') || '';
     if (!SLUG.test(slug)) return H.err('bad_slug', 400);
-    if (path === '/doc') { const d = await getDoc(kv, slug); return d ? ok(d) : H.err('not_found', 404); }
+    if (path === '/doc') { const d = await getDoc(kv, slug); return d ? ok({ ...d, level: d.level || 'unverified', ...(staleOf(d) ? { stale: true } : {}) }) : H.err('not_found', 404); }
     if ((path === '/history' || path === '/version') && (await getDoc(kv, slug, true))?.deletedAt) return H.err('not_found', 404);
     if (path === '/history') {
       const idx = await kv.get(`i:${slug}`);
@@ -248,7 +248,20 @@ async function forumInner(req, env, url, ip, H, session) {
   const space = b.space == null || b.space === '' ? null : str(b.space, 30);
   if (b.space && (!space || !SPACE.test(space))) return H.err('bad_space', 400);
   let extra;
-  try { extra = extraOf({ level: b.level, expires: b.expires, source: b.source }, slug); } catch (e) { return H.err(e.code || 'bad_input', 400); }
+  try { extra = extraOf({ level: b.level, expires: b.expires, source: b.source, supersedes: b.supersedes }, slug); } catch (e) { return H.err(e.code || 'bad_input', 400); }
+  // v0.5 console: the owner may mark replaced documents (supersedes) and set or clear superseded_by by hand
+  const targets = [];
+  for (const t of extra.supersedes || []) { const d = await getDoc(kv, t); if (!d) return H.err('supersedes_not_found', 400); targets.push(d); }
+  if (b.superseded_by !== undefined) {
+    if (b.superseded_by === null || b.superseded_by === '') extra.superseded_by = null;
+    else {
+      const by = str(b.superseded_by, 60);
+      if (!by || !SLUG.test(by) || by === slug) return H.err('bad_superseded_by', 400);
+      if (!(await getDoc(kv, by))) return H.err('superseded_by_not_found', 400);
+      extra.superseded_by = by;
+    }
+  }
+  const markReplaced = async (doc) => { if (targets.length) { try { await applySupersedes(kv, doc.slug, targets, 'owner'); } catch { return false; } } return true; };
   if (path === '/create') {
     if (await getDoc(kv, slug)) return H.err('exists', 409);
     const title = str(b.title, 120);
@@ -256,8 +269,9 @@ async function forumInner(req, env, url, ip, H, session) {
     if (b.body !== undefined && str(b.body,MAX_DOC) === null) return H.err('bad_input',400);
     const r = await saveDoc(kv, { slug, tags, title: title.trim(), body: str(b.body, MAX_DOC) || '', space: space || 'kb', author: 'owner', note: '新建', create: true, extra });
     if(r.error) return H.err(r.error,r.status);
-    await audit(kv, 'owner', 'create', slug);
-    return ok(meta(r.doc), 201);
+    const marked = await markReplaced(r.doc);
+    await audit(kv, 'owner', 'create', slug + (targets.length ? ' supersedes ' + targets.map((d) => d.slug).join(',') : ''));
+    return ok({ ...docMeta(r.doc), ...(marked ? {} : { warning: 'supersede_partial' }) }, 201);
   }
   const cur = await getDoc(kv, slug);
   if (!cur) return H.err('not_found', 404);
@@ -267,8 +281,9 @@ async function forumInner(req, env, url, ip, H, session) {
     if (!title || !title.trim() || text == null) return H.err('bad_input', 400);
     const r = await saveDoc(kv, { slug, tags, title: title.trim(), body: text, space: space || spaceOf(cur), baseVersion: cur.version, author: 'owner', note: str(b.note, 200) || '网页编辑', extra });
     if (r.error) return H.err(r.error,r.status);
-    if (r.prev) await audit(kv, 'owner', 'save', `${slug} v${r.doc.version}`);
-    return ok(meta(r.doc));
+    const marked = await markReplaced(r.doc);
+    if (r.prev || targets.length) await audit(kv, 'owner', 'save', `${slug} v${r.doc.version}${targets.length ? ' supersedes ' + targets.map((d) => d.slug).join(',') : ''}`);
+    return ok({ ...docMeta(r.doc), ...(marked ? {} : { warning: 'supersede_partial' }) });
   }
   if (path === '/rollback') {
     const v = Number(b.version);

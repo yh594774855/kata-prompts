@@ -156,32 +156,42 @@ export async function kbContext(env, a, args) {
   const budget = Math.min(Math.max(parseInt(args.budget, 10) || 6000, 1000), 20000), now = Date.now();
   const { idx, rows } = await visibleMeta(env, a);
   const mine = new Set(['shared', homeSpace(a), ...writeSpacesOf(a).filter((s) => s !== '*')]);
-  let guide = [];
   const g = idx.docs['kb-guide'] && !idx.docs['kb-guide'].deleted && sees(a, idx.docs['kb-guide'].space) ? await getDoc(env.FORUM, 'kb-guide') : null;
-  if (g) {
-    let used = 0;
-    for (const line of g.body.split('\n')) {
-      const l = line.trim();
-      if (!/^(#{1,3} |[-*] |\d+\. )/.test(l) || l.length < 4) continue;
-      if (used + l.length > budget * 0.4) break;
-      guide.push(l.length > 220 ? l.slice(0, 219) + '…' : l); used += l.length + 1;
-    }
-  }
   const rank = { confirmed: 0, unverified: 1, report: 2 };
   const picks = rows.filter((e) => mine.has(e.space) && e.slug !== 'kb-guide' && !e.superseded_by && !staleOf(e, now))
     .sort((x, y) => (rank[x.level || 'unverified'] - rank[y.level || 'unverified']) || (y.updated || '').localeCompare(x.updated || ''));
-  const rules = [];
-  let used = JSON.stringify(guide).length;
-  for (const e of picks) {
-    const r = { slug: e.slug, title: e.title, space: e.space, level: e.level || 'unverified', updated: (e.updated || '').slice(0, 10), summary: e.summary || '' };
-    const n = JSON.stringify(r).length;
-    if (used + n > budget) break;
-    rules.push(r); used += n;
-  }
-  return { agent: a.name, home: homeSpace(a), writeSpaces: writeSpacesOf(a), guide: guide.length ? { slug: 'kb-guide', version: g.version, points: guide } : null,
-    rules, omitted: picks.length - rules.length, cursor: String(idx.rev),
+  // The budget is a hard cap on the whole answer: JSON.stringify(result).length <= budget (characters).
+  const out = { agent: a.name, home: homeSpace(a), writeSpaces: writeSpacesOf(a), guide: null, rules: [], omitted: picks.length, cursor: String(idx.rev),
     next: 'kb_search before you act; kb_get <slug> for full text; keep in sync with kb_changes (start from this cursor); write with source, level and supersedes.',
     notice: NOTICE };
+  const size = () => JSON.stringify(out).length;
+  let used = size();
+  const room = Math.max(budget - used, 0);
+  if (g) {
+    const guide = { slug: 'kb-guide', version: g.version, points: [] };
+    const guideCap = used + room * 0.4;
+    let gUsed = used - 4 + JSON.stringify(guide).length; // "null" becomes the guide object
+    for (const line of g.body.split('\n')) {
+      const l0 = line.trim();
+      if (!/^(#{1,3} |[-*] |\d+\. )/.test(l0) || l0.length < 4) continue;
+      const l = l0.length > 220 ? l0.slice(0, 219) + '…' : l0;
+      const n = JSON.stringify(l).length + (guide.points.length ? 1 : 0);
+      if (gUsed + n > guideCap) break;
+      guide.points.push(l); gUsed += n;
+    }
+    if (guide.points.length) { out.guide = guide; used = size(); }
+  }
+  for (const e of picks) {
+    const r = { slug: e.slug, title: e.title, space: e.space, level: e.level || 'unverified', updated: (e.updated || '').slice(0, 10), summary: e.summary || '' };
+    const n = JSON.stringify(r).length + (out.rules.length ? 1 : 0);
+    if (used + n > budget) break;
+    out.rules.push(r); used += n;
+  }
+  out.omitted = picks.length - out.rules.length;
+  // exact check (the omitted count's digits can move the length by a character or two)
+  while (size() > budget && out.rules.length) { out.rules.pop(); out.omitted++; }
+  while (size() > budget && out.guide && out.guide.points.length) { out.guide.points.pop(); if (!out.guide.points.length) out.guide = null; }
+  return out;
 }
 export async function kbGet(env, a, args) {
   if (!can(a, 'read')) throw new KbErr('forbidden', 403);
@@ -393,7 +403,7 @@ async function mcpOne(msg, env, a, H, ip) {
     try {
       const r = TEMPLATE_OPS.has(name) ? await kbTemplateFeedback(env, a, args, TEMPLATE_OPS.get(name), H) : await OPS[name](env, a, args);
       if (['kb_list', 'kb_search', 'kb_get', 'kb_history', 'kb_changes', 'kb_context'].includes(name)) await observeAgentRead(env, a);
-      const text = name === 'kb_get' ? `# ${r.title} (v${r.version}, space ${r.space})\n${NOTICE}\n\n${r.content}` : JSON.stringify(r, null, 2);
+      const text = name === 'kb_get' ? `# ${r.title} (v${r.version}, space ${r.space})\n${NOTICE}\n\n${r.content}` : name === 'kb_context' ? JSON.stringify(r) : JSON.stringify(r, null, 2); // the context pack's budget covers the text too
       return ok({ content: [{ type: 'text', text }], structuredContent: r });
     } catch (e) {
       const code = e instanceof KbErr ? e.code : 'internal_error';

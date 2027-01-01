@@ -66,7 +66,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .item a{display:block;height:100%;padding:16px 18px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);text-decoration:none;color:inherit;box-shadow:var(--shadow);transition:transform .12s,border-color .12s}
 .item a:hover{border-color:var(--acc);transform:translateY(-2px)}
 .item h3{margin:0 0 4px;font-size:19px}.item p{margin:0;color:var(--mut);font-size:16px}
-.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.tag{font-size:13px;padding:2px 10px;border-radius:99px;background:var(--accbg);color:var(--acc)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.tag{font-size:13px;padding:2px 10px;border-radius:99px;background:var(--accbg);color:var(--acc)}.tag.lv-confirmed{background:rgba(30,120,60,.12);color:var(--ok)}.tag.lv-report{background:var(--bg2);color:var(--mut)}.tag.kb-warn{background:rgba(180,35,24,.1);color:var(--bad)}.item.gone a{opacity:.72;border-style:dashed}
 .pager{display:flex;gap:10px;align-items:center;margin:18px 0;flex-wrap:wrap}
 .vars{display:grid;gap:14px;margin:12px 0}.vars label{display:block;font-weight:600}.vars .hint{font-weight:400;color:var(--mut);font-size:15px}
 .req{color:var(--bad)}
@@ -143,8 +143,11 @@ async function genPanel(){
 }
 const FH={'Content-Type':'application/json','X-Kata':'1'};
 function fapi(path,body){return api('/api/forum'+path,body?{method:'POST',headers:FH,body:JSON.stringify(body),credentials:'same-origin'}:{credentials:'same-origin'});}
-const FERR={wrong_password:'密码不对',human_check_failed:'人机验证没通过，等它打勾后再点进入',locked_out:'错误次数太多，已暂时锁定，过一阵再试',rate_limited:'太快了，等一分钟再试',conflict:'别处（另一个页面或智能体）已经保存过更新的版本，请刷新再改',login_required:'请先输入密码',bad_slug:'地址只能用小写字母、数字和短横线（2 到 60 个）',bad_space:'空间名只能用小写字母、数字和短横线',exists:'这个地址已经有文章了',bad_title:'请填写标题',bad_input:'内容不完整，检查一下名字、权限和空间',forbidden:'请求被拒绝，请刷新页面',not_found:'没找到，可能已被处理',reauth_required:'请重新验证密码',too_large:'文件超出 8 MB 上限',body_too_large:'文件超出 8 MB 上限',backup_too_large:'备份超出 8 MB 安全上限',invalid_backup:'无法识别此备份',preview_required:'请先重新预览，再确认',backup_changed_retry:'自预览以来数据已改变，请重新预览',backup_write_limit:'这份备份超出单次恢复上限，未写入。请保留原备份，不要拆分；完成隔离恢复验证前不要上线。',cancelled:'已取消'};
+const FERR={wrong_password:'密码不对',human_check_failed:'人机验证没通过，等它打勾后再点进入',locked_out:'错误次数太多，已暂时锁定，过一阵再试',rate_limited:'太快了，等一分钟再试',conflict:'别处（另一个页面或智能体）已经保存过更新的版本，请刷新再改',login_required:'请先输入密码',bad_slug:'地址只能用小写字母、数字和短横线（2 到 60 个）',bad_space:'空间名只能用小写字母、数字和短横线',exists:'这个地址已经有文章了',bad_title:'请填写标题',bad_input:'内容不完整，检查一下名字、权限和空间',forbidden:'请求被拒绝，请刷新页面',not_found:'没找到，可能已被处理',reauth_required:'请重新验证密码',too_large:'文件超出 8 MB 上限',body_too_large:'文件超出 8 MB 上限',backup_too_large:'备份超出 8 MB 安全上限',invalid_backup:'无法识别此备份',preview_required:'请先重新预览，再确认',backup_changed_retry:'自预览以来数据已改变，请重新预览',backup_write_limit:'这份备份超出单次恢复上限，未写入。请保留原备份，不要拆分；完成隔离恢复验证前不要上线。',cancelled:'已取消',bad_level:'等级只能是 已确认 / 未验证 / 一次性报告',bad_expires:'过期日期格式应为 YYYY-MM-DD',bad_source:'出处最多 300 字，不能有换行等控制字符',looks_like_secret:'内容像密钥/令牌，已拒收',bad_supersedes:'取代的文档：最多 5 个地址，用逗号分隔，不能写自己',supersedes_not_found:'要取代的文档不存在',bad_superseded_by:'「被取代」只能填另一篇文档的地址',superseded_by_not_found:'「被取代」填的文档不存在'};
 const ferr=e=>FERR[e.message]||('出错了：'+e.message);
+const LEVEL_ZH={confirmed:'已确认',unverified:'未验证',report:'一次性报告'};
+function kbBadges(x){const b=[el('span',{class:'tag lv-'+(LEVEL_ZH[x.level]?x.level:'unverified')},LEVEL_ZH[x.level]||'未验证')];if(x.superseded_by)b.push(el('span',{class:'tag kb-warn'},'已被 '+x.superseded_by+' 取代'));if(x.stale)b.push(el('span',{class:'tag kb-warn'},x.level==='report'?'已过时（报告超 14 天）':'已过期'));if(x.expires&&!x.stale)b.push(el('span',{class:'tag'},'有效至 '+String(x.expires).slice(0,10)));return b;}
+function slugList(v){return String(v||'').split(/[,，\\s]+/).map(x=>x.trim()).filter(Boolean);}
 const ts=s=>s?s.slice(0,16).replace('T',' ')+' UTC':'从未';
 const ACT_ZH={login:'登录',agent_create:'新建凭证',agent_update:'改权限',agent_revoke:'吊销',agent_restore:'恢复',agent_rotate:'换新凭证',agent_delete:'删除凭证',propose:'提议',approve:'采纳',reject:'拒绝',write:'智能体修改',create:'新建文章',save:'保存',rollback:'回滚',logout_all:'所有设备退出'};
 const SCOPE_ZH={read:'读',propose:'提议（需我审核）',write:'直接写'};
@@ -284,7 +287,7 @@ async function forumList(){
   const go=button('搜索',searchDocs);
   function groupParts(){
   const parts=[];
-  for(const sp of Object.keys(groups).sort()){const ul=el('ul',{class:'list'});for(const x of groups[sp])ul.append(el('li',{class:'item'},el('a',{href:'#/forum/'+encodeURIComponent(x.slug)},el('h3',null,x.title),el('p',null,'v'+x.version+' · '+ts(x.updated)+' · '+x.size+' 字 · 最后由 '+x.author),el('div',{class:'tags'},(x.tags||[]).map(t=>el('span',{class:'tag'},t))))));parts.push(el('h3',null,(sp==='forum'?'论坛维护':sp)+'（'+groups[sp].length+'）'),ul);}
+  for(const sp of Object.keys(groups).sort()){const ul=el('ul',{class:'list'});for(const x of groups[sp])ul.append(el('li',{class:'item'+(x.superseded_by||x.stale?' gone':'')},el('a',{href:'#/forum/'+encodeURIComponent(x.slug)},el('h3',null,x.title),el('p',null,'v'+x.version+' · '+ts(x.updated)+' · '+x.size+' 字 · 最后由 '+x.author),x.source?el('p',null,'出处：'+(x.source.length>80?x.source.slice(0,79)+'…':x.source)):null,el('div',{class:'tags'},kbBadges(x),(x.tags||[]).map(t=>el('span',{class:'tag'},t))))));parts.push(el('h3',null,(sp==='forum'?'论坛维护':sp)+'（'+groups[sp].length+'）'),ul);}
   return parts.length?parts:[el('p',{role:'status'},'没有符合条件的文章。')];}
   render(d.items);
   const t=el('input',{type:'text',placeholder:'新文章标题',maxlength:'120','aria-label':'新文章标题'});
@@ -454,9 +457,16 @@ async function forumDoc(slug){
   const space=el('input',{type:'text',maxlength:'30','aria-label':'空间'});space.value=d.space||'forum';
   const ta=el('textarea',{class:'ed','aria-label':'正文',maxlength:'200000',spellcheck:'false'});ta.value=d.body;
   const tags=el('input',{type:'text','aria-label':'标签，用逗号分隔',maxlength:'200',value:(d.tags||[]).join(', ')});
+  const level=el('select',{'aria-label':'证据等级'},...['unverified','confirmed','report'].map(k=>el('option',{value:k},LEVEL_ZH[k])));level.value=LEVEL_ZH[d.level]?d.level:'unverified';
+  const source=el('input',{type:'text',class:'wide',maxlength:'300','aria-label':'出处（任务名/提交号/URL）',placeholder:'任务名 / 提交号 / URL'});source.value=d.source||'';
+  const expires=el('input',{type:'date','aria-label':'过期日期（可空）'});expires.value=/^\\d{4}-\\d{2}-\\d{2}/.test(d.expires||'')?String(d.expires).slice(0,10):'';
+  const supersedes=el('input',{type:'text',maxlength:'320','aria-label':'取代的文档地址，逗号分隔',placeholder:'旧文档地址，逗号分隔（最多 5 个）'});supersedes.value=(d.supersedes||[]).join(', ');
+  const supBy=el('input',{type:'text',maxlength:'60','aria-label':'被哪篇取代（清空=恢复）',placeholder:'空 = 未被取代'});supBy.value=d.superseded_by||'';
+  const badges=el('div',{class:'tags'});const showBadges=m=>badges.replaceChildren(...kbBadges(m));showBadges(d);
+  let orig={sup:(d.supersedes||[]).join(','),by:d.superseded_by||'',exp:expires.value,src:d.source||'',lv:level.value};
   const ver=el('p',{class:'hint'});const showVer=m=>{ver.textContent='当前 v'+m.version+' · 更新 '+ts(m.updated)+(m.author?' · 最后由 '+m.author:'');};showVer(d);
   const st=el('p',{class:'status',role:'status'});
-  const mark=()=>{dirty=true;st.textContent='有未保存的修改';};ta.addEventListener('input',mark);title.addEventListener('input',mark);space.addEventListener('input',mark);tags.addEventListener('input',mark);
+  const mark=()=>{dirty=true;st.textContent='有未保存的修改';};for(const n of [ta,title,space,tags,source,expires,supersedes,supBy])n.addEventListener('input',mark);level.addEventListener('change',mark);
   const hist=el('ul',{class:'lessons'});
   const options=el('datalist',{id:'history-choices'});
   const left=el('input',{type:'number',min:'1',step:'1',list:options.id,'aria-label':'左侧版本'});
@@ -496,11 +506,26 @@ async function forumDoc(slug){
       if(!h.items.length)hist.append(el('li',null,'还没有旧版本。'));
     }catch(e){hist.append(el('li',null,ferr(e)));}
   }
-  async function doSave(){save.disabled=true;st.textContent='保存中…';try{const m=await fapi('/save',{slug,title:title.value,space:space.value.trim(),tags:tags.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),body:ta.value,baseVersion:base});base=m.version;dirty=false;showVer(m);st.textContent='已保存为 v'+m.version;loadHist();}catch(e){st.textContent=ferr(e);}finally{save.disabled=false;}}
+  async function doSave(){
+    const sup=slugList(supersedes.value),src=source.value.trim(),by=supBy.value.trim();
+    if(src.length>300){st.textContent=FERR.bad_source;return;}
+    if(sup.length>5||sup.includes(slug)){st.textContent=FERR.bad_supersedes;return;}
+    if(by===slug){st.textContent=FERR.bad_superseded_by;return;}
+    const body={slug,title:title.value,space:space.value.trim(),tags:tags.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),body:ta.value,baseVersion:base};
+    if(level.value!==orig.lv)body.level=level.value;
+    if(src!==orig.src)body.source=src;
+    if(expires.value!==orig.exp)body.expires=expires.value;
+    if(sup.join(',')!==orig.sup)body.supersedes=sup;
+    if(by!==orig.by)body.superseded_by=by;
+    save.disabled=true;st.textContent='保存中…';
+    try{const m=await fapi('/save',body);base=m.version;dirty=false;showVer(m);showBadges(m);
+      orig={sup:(m.supersedes||[]).join(','),by:m.superseded_by||'',exp:expires.value,src:m.source||'',lv:m.level||'unverified'};
+      st.textContent='已保存为 v'+m.version+(m.warning?'（部分旧文档没能标记为被取代，请打开它们检查）':'');loadHist();}
+    catch(e){st.textContent=ferr(e);}finally{save.disabled=false;}}
   const save=el('button',{type:'button',onclick:doSave},'保存');
   const copy=el('button',{type:'button',class:'ghost',onclick:async()=>{try{await navigator.clipboard.writeText(ta.value);st.textContent='已复制';}catch{st.textContent='复制失败，请手动选择文本';}}},'一键复制');
   ta.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();doSave();}});
-  setView(el('p',null,el('a',{href:'#/forum',class:'wide-target'},'← 返回知识库后台')),el('label',{class:'hint'},'标题'),title,el('label',{class:'hint'},'空间'),space,field('标签',tags),ver,el('div',{class:'bar'},save,toggle,copy,button('移入回收站',async()=>{
+  setView(el('p',null,el('a',{href:'#/forum',class:'wide-target'},'← 返回知识库后台')),el('label',{class:'hint'},'标题'),title,el('label',{class:'hint'},'空间'),space,field('标签',tags),badges,el('div',{class:'bar'},field('证据等级 ',level),field('过期日期 ',expires)),el('label',{class:'hint'},'出处（最多 300 字）'),source,el('div',{class:'bar'},field('取代的旧文档 ',supersedes),field('被哪篇取代 ',supBy)),el('p',{class:'hint'},'填「取代的旧文档」后保存，旧文档会被标为已取代、不再出现在智能体的搜索和开场包里（历史保留）；要恢复某篇，打开它把「被哪篇取代」清空再保存。'),ver,el('div',{class:'bar'},save,toggle,copy,button('移入回收站',async()=>{
     if(!confirm('移入回收站？30 天内可以恢复。'))return;
     try{await fapi('/trash/delete',{slug,baseVersion:base});location.hash='#/forum/~backup';}
     catch(e){st.textContent=ferr(e);}

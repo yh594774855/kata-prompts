@@ -173,8 +173,13 @@ test('context pack: guide points + confirmed-first rules for own space and share
   assert.ok(ctx.guide.points.some((p) => p.includes('所有人能读')));
   assert.equal(ctx.rules[0].slug, 'shared-confirmed');
   assert.ok(ctx.rules.some((r) => r.slug === 'a-log') && !ctx.rules.some((r) => r.slug === 'b-log' || r.slug === 'secret-plan'));
-  assert.ok(JSON.stringify(ctx.guide.points).length + JSON.stringify(ctx.rules).length <= 1000 + 200);
+  assert.ok(JSON.stringify(ctx).length <= 1000, 'whole answer within budget');
+  for (const b of [1000, 1500, 3000, 6000]) assert.ok(JSON.stringify(await call(A, 'kb_context', { budget: b })).length <= b, `budget ${b}`);
   assert.match(ctx.cursor, /^\d+$/);
+  const { A: A2, request: rq } = await fixture();
+  const mcp = await (await rq('/kb/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'kb_context', arguments: { budget: 1200 } } }, A2)).json();
+  assert.ok(mcp.result.content[0].text.length <= 1200, 'MCP text within budget');
+  assert.ok((await (await rq('/api/kb/context?budget=1100', null, A2)).text()).length <= 1100, 'REST body within budget');
   const rest = await (await (await fixture()).request('/api/kb/context?budget=2000', null, A)).status;
   assert.equal(rest, 401); // a credential from another deployment is not accepted
 });

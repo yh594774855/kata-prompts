@@ -58,3 +58,47 @@ test('logout clears cookie; unconfigured deployment 404s', async () => {
   const bare = await worker.fetch(new Request(O + '/api/forum/docs'), {});
   assert.equal(bare.status, 404);
 });
+test('v0.5 console fields: level/source/expires/supersedes/superseded_by editable, validated, listed with marks', async () => {
+  const lr = await call('/login', { body: { password: PW } });
+  const ck = lr.headers.get('Set-Cookie').split(';')[0];
+  const j = async (p, body) => { const r = await call(p, { cookie: ck, body }); return { status: r.status, ...(await r.json()) }; };
+  assert.equal((await j('/create', { slug: 'old-rule', title: '旧规则', body: '- 旧做法', space: 'shared' })).status, 201);
+  let m = await j('/create', { slug: 'new-rule', title: '新规则', body: '- 新做法', space: 'shared', level: 'confirmed', source: '复盘 <script>alert(1)</script>', supersedes: ['old-rule'] });
+  assert.equal(m.status, 201); assert.equal(m.level, 'confirmed'); assert.deepEqual(m.supersedes, ['old-rule']);
+  let old = await (await call('/doc?slug=old-rule', { cookie: ck })).json();
+  assert.equal(old.superseded_by, 'new-rule'); assert.equal(old.level, 'unverified');
+  const list = (await (await call('/docs', { cookie: ck })).json()).items;
+  const bySlug = Object.fromEntries(list.map((x) => [x.slug, x]));
+  assert.equal(bySlug['old-rule'].superseded_by, 'new-rule');
+  assert.equal(bySlug['new-rule'].source, '复盘 <script>alert(1)</script>'); // stored as text; the page renders it with textContent
+  assert.equal(bySlug['new-rule'].level, 'confirmed');
+  // validation
+  const base = (await (await call('/doc?slug=new-rule', { cookie: ck })).json()).version;
+  const save = (extra) => j('/save', { slug: 'new-rule', title: '新规则', body: '- 新做法', baseVersion: base, ...extra });
+  assert.equal((await save({ level: 'gold' })).error, 'bad_level');
+  assert.equal((await save({ source: 'x'.repeat(301) })).error, 'bad_source');
+  assert.equal((await save({ source: 'a\nb' })).error, 'bad_source');
+  assert.equal((await save({ source: 'ghp_' + 'A'.repeat(36) })).error, 'looks_like_secret');
+  assert.equal((await save({ expires: '明天' })).error, 'bad_expires');
+  assert.equal((await save({ supersedes: ['new-rule'] })).error, 'bad_supersedes');
+  assert.equal((await save({ supersedes: ['a', 'b', 'c', 'd', 'e', 'f'] })).error, 'bad_supersedes');
+  assert.equal((await save({ supersedes: ['no-such-doc'] })).error, 'supersedes_not_found');
+  assert.equal((await save({ superseded_by: 'new-rule' })).error, 'bad_superseded_by');
+  assert.equal((await save({ superseded_by: 'no-such-doc' })).error, 'superseded_by_not_found');
+  assert.equal((await save({ superseded_by: '<b>' })).error, 'bad_superseded_by');
+  // a report past its 14 days and an expired doc are marked stale in the list
+  m = await save({ level: 'report', expires: '2021-01-01', source: '' });
+  assert.equal(m.status, 200); assert.equal(m.level, 'report'); assert.equal(m.stale, true); assert.equal(m.source, undefined);
+  m = await j('/save', { slug: 'new-rule', title: '新规则', body: '- 新做法', baseVersion: m.version, expires: '' });
+  assert.equal(m.expires, undefined); assert.equal(m.stale, undefined);
+  // restoring a superseded doc: clear superseded_by
+  old = await (await call('/doc?slug=old-rule', { cookie: ck })).json();
+  m = await j('/save', { slug: 'old-rule', title: old.title, body: old.body, baseVersion: old.version, superseded_by: '' });
+  assert.equal(m.status, 200); assert.equal(m.superseded_by, undefined);
+  // fields left out keep their values (rollback/plain edit does not wipe them)
+  const nv = (await (await call('/doc?slug=new-rule', { cookie: ck })).json()).version;
+  m = await j('/save', { slug: 'new-rule', title: '新规则 2', body: '- 新做法', baseVersion: nv });
+  assert.equal(m.level, 'report'); assert.deepEqual(m.supersedes, ['old-rule']);
+  // CSRF still enforced on the new fields
+  assert.equal((await call('/save', { cookie: ck, body: { slug: 'new-rule', title: 't', body: 'b', baseVersion: m.version, level: 'confirmed' }, headers: { Origin: 'https://evil.example' } })).status, 403);
+});
