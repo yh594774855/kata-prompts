@@ -41,10 +41,17 @@ export async function agentFromReq(req, env, ip) {
 const can = (a, scope) => Array.isArray(a.scopes) && a.scopes.includes(scope);
 // Read and write spaces are separate: `spaces` decides what an agent can see; `writeSpaces` (optional,
 // defaults to `spaces` for older credentials) decides where it may create or change documents.
-const sees = (a, space) => Array.isArray(a.spaces) && (a.spaces.includes('*') || a.spaces.includes(space));
 export const writeSpacesOf = (a) => (Array.isArray(a.writeSpaces) ? a.writeSpaces : (Array.isArray(a.spaces) ? a.spaces : []));
-const writable = (a, space) => { const w = writeSpacesOf(a); return w.includes('*') || w.includes(space); };
-const homeSpace = (a) => writeSpacesOf(a).find((s) => s !== '*') || a.spaces.find((s) => s !== '*') || 'kb';
+// Only the 总管 / Hermes class of credential (write access everywhere) may mark a document confirmed,
+// manage members, and see "sec-" spaces.
+const steward = (a) => writeSpacesOf(a).includes('*');
+// "sec-*" spaces (handover notes: accounts, sign-in methods, task state) exist only for stewards. Everyone
+// else gets exactly what a missing document gives (404, never listed, searched, synced or packed), even with
+// read '*' or an explicit grant. Every read path goes through sees(), every write path through writable().
+export const SEC = /^sec-/;
+const sees = (a, space) => Array.isArray(a.spaces) && (a.spaces.includes('*') || a.spaces.includes(space)) && (!SEC.test(String(space || '')) || steward(a));
+const writable = (a, space) => { const w = writeSpacesOf(a); return (w.includes('*') || w.includes(space)) && (!SEC.test(String(space || '')) || steward(a)); };
+const homeSpace = (a) => writeSpacesOf(a).find((s) => s !== '*' && !SEC.test(s)) || a.spaces.find((s) => s !== '*' && !SEC.test(s)) || 'kb';
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
 class KbErr extends Error { constructor(code, status = 400) { super(code); this.code = code; this.status = status; } }
 
@@ -64,8 +71,6 @@ async function visibleDocs(kv, a, space) {
 const textKey = (value) => value.normalize('NFKC').toLowerCase();
 const tagsOf = (d) => Array.isArray(d.tags) ? d.tags.filter((v) => typeof v === 'string') : [];
 const flag = (v) => v === true || v === 'true' || v === '1';
-// Only the 总管 / Hermes class of credential (write access everywhere) may mark a document confirmed.
-const steward = (a) => writeSpacesOf(a).includes('*');
 function filterOf(args) {
   const space = args.space == null || args.space === '' ? '' : str(args.space, 30);
   const tag = args.tag == null || args.tag === '' ? '' : str(args.tag, 40);
@@ -126,7 +131,7 @@ export async function kbSearch(env, a, args) {
   }).sort((x, y) => y.score - x.score || x.slug.localeCompare(y.slug));
   return { items: hits.slice(0, 20), notice: NOTICE };
 }
-const CURSOR = /^(\d{1,16})(?::([a-z0-9][a-z0-9-]{1,59}))?$/;
+const CURSOR = /^(\d{1,16})(?::([a-z0-9][a-z0-9-]{1,59}|~\d{1,6}))?$/;
 // Incremental sync. No cursor = snapshot of everything visible. Each answer's cursor goes into the next
 // call; items are new or changed metadata (bodies via kb_get), removed are slugs that were deleted,
 // superseded, or moved out of the spaces this credential can read.
@@ -139,11 +144,17 @@ export async function kbChanges(env, a, args) {
   const all = flag(args.includeSuperseded), now = Date.now();
   const idx = await loadMetaIndex(env.FORUM);
   const after = m ? [Number(m[1]), m[2] || ''] : [0, ''];
-  const order = Object.entries(idx.docs).map(([slug, e]) => ({ slug, ...e }))
-    .filter((e) => e.rev > after[0] || (e.rev === after[0] && e.slug > after[1]))
+  const sorted = Object.entries(idx.docs).map(([slug, e]) => ({ slug, ...e }))
     .sort((x, y) => x.rev - y.rev || (x.slug < y.slug ? -1 : 1));
+  // position of each entry inside its rev group (1-based), for cursors that must not name a hidden slug
+  let grpRev = null, grpPos = 0;
+  for (const e of sorted) { grpPos = e.rev === grpRev ? grpPos + 1 : 1; grpRev = e.rev; e.pos = grpPos; }
+  const skip = after[1].startsWith('~') ? Number(after[1].slice(1)) : null;
+  const order = sorted.filter((e) => e.rev > after[0] || (e.rev === after[0] && (skip === null ? e.slug > after[1] : e.pos > skip)));
   const page = order.slice(0, limit), items = [], removed = [], removedInfo = [];
+  let lastShown = false;
   for (const e of page) {
+    lastShown = sees(a, e.space) || (e.ps ? sees(a, e.ps) : false);
     const visible = sees(a, e.space), wasVisible = e.ps ? sees(a, e.ps) : visible;
     const gone = (reason) => { if (!cursor) return; removed.push(e.slug); removedInfo.push({ slug: e.slug, reason, ...(e.superseded_by ? { superseded_by: e.superseded_by } : {}) }); };
     if (e.deleted) { if (visible || wasVisible) gone('deleted'); }
@@ -152,7 +163,9 @@ export async function kbChanges(env, a, args) {
     else items.push(view(e, now));
   }
   const last = page.at(-1);
-  return { full: !cursor, items, removed, removedInfo, cursor: last ? `${last.rev}:${last.slug}` : (cursor || String(idx.rev)), more: order.length > page.length,
+  // a cursor ending on a document this credential cannot see names its place in the rev group, not its slug
+  const next = last ? (lastShown ? `${last.rev}:${last.slug}` : `${last.rev}:~${last.pos}`) : (cursor || String(idx.rev));
+  return { full: !cursor, items, removed, removedInfo, cursor: next, more: order.length > page.length,
     note: 'Pass cursor back next time. Fetch bodies with kb_get only for the items you need.' };
 }
 // Start-of-task pack: the rules of the knowledge base plus short summaries of what applies to this agent
@@ -219,7 +232,7 @@ async function kbTemplateFeedback(env, a, args, kind, H) {
   if (!can(a, 'propose') && !can(a, 'write')) throw new KbErr('forbidden', 403);
   const {space: requestedSpace} = filterOf(args);
   const space = requestedSpace || (sees(a, 'kata-dev') ? 'kata-dev' : a.spaces.find((entry) => entry !== '*'));
-  if (!space || !sees(a, space)) throw new KbErr('space_not_allowed', 403);
+  if (!space || SEC.test(space) || !sees(a, space)) throw new KbErr('space_not_allowed', 403);
   if (!H.validateTemplateFeedback) throw new KbErr('writes_not_configured', 503);
   let payload;
   try { payload = H.validateTemplateFeedback(kind, args); }
@@ -280,7 +293,8 @@ async function targetSpace(kv, a, slug, space, mode = 'propose') {
     // a readable doc in someone else's space: say so plainly; never move a doc into or out of a space you can't write
     if (cur && !writable(a, spaceOf(cur))) throw new KbErr('space_not_writable', 403);
     if (!writable(a, sp)) throw new KbErr(cur ? 'space_not_writable' : 'space_not_allowed', 403);
-  } else if (!sees(a, sp)) throw new KbErr('space_not_allowed', 403); // proposals go to the owner's review queue
+  } else if (SEC.test(sp)) throw new KbErr(steward(a) ? 'space_not_allowed' : 'not_found', steward(a) ? 403 : 404); // sec-* is written directly by stewards, never via the review queue
+  else if (!sees(a, sp)) throw new KbErr('space_not_allowed', 403); // proposals go to the owner's review queue
   return { cur, sp };
 }
 // Documents a write replaces: each must be visible, and (when writing directly) in a space the writer may
@@ -343,6 +357,51 @@ export async function kbWrite(env, a, args) {
   return { ...docMeta(r.doc), ...(superseded.length ? { superseded } : {}) };
 }
 
+// ---- member management (stewards only): same power as the web console, shared by REST and MCP ----
+const cleanSp = (v) => Array.isArray(v) && v.length && v.length <= 20 && v.every((s) => typeof s === 'string' && (s === '*' || SPACE.test(s))) ? [...new Set(v)] : null;
+
+async function kbAgentsList(env, a) {
+  if (!steward(a)) throw new KbErr('forbidden', 403);
+  const items = [];
+  for (const gid of await idxGet(env.FORUM, 'agents')) { const raw = await env.FORUM.get(`a:${gid}`); if (raw) { const x = JSON.parse(raw); items.push({ id: x.id, name: x.name, scopes: x.scopes, spaces: x.spaces, writeSpaces: writeSpacesOf(x), steward: writeSpacesOf(x).includes('*'), revoked: !!x.revoked, expiresAt: x.expiresAt || null }); } }
+  return { items };
+}
+async function kbAgentCreate(env, a, args) {
+  if (!steward(a)) throw new KbErr('forbidden', 403);
+  const name = str(args.name, 40);
+  const scopes = Array.isArray(args.scopes) ? SCOPES.filter((s) => args.scopes.includes(s)) : null;
+  const spaces = cleanSp(args.spaces);
+  const ws = args.writeSpaces == null || (Array.isArray(args.writeSpaces) && !args.writeSpaces.length) ? undefined : cleanSp(args.writeSpaces);
+  const days = Number.isFinite(+args.days) && +args.days > 0 && +args.days <= 3650 ? Math.floor(+args.days) : 365;
+  if (!name || !/^[\p{L}\p{N} ._-]{1,40}$/u.test(name.trim()) || !scopes || !scopes.length || !spaces || ws === null) throw new KbErr('bad_input', 400);
+  for (const gid of await idxGet(env.FORUM, 'agents')) { const r = await env.FORUM.get(`a:${gid}`); if (r) { const y = JSON.parse(r); if (!y.revoked && y.name === name.trim()) throw new KbErr('name_exists', 409); } }
+  let id; do { id = [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, '0')).join(''); } while (await env.FORUM.get(`a:${id}`));
+  const secret = randId(32);
+  const rec = { id, name: name.trim(), scopes, spaces, ...(ws ? { writeSpaces: ws } : {}), created: new Date().toISOString(), revoked: false, expiresAt: new Date(Date.now() + days * 86400000).toISOString(), hash: await sha256hex(secret) };
+  await env.FORUM.put(`a:${id}`, JSON.stringify(rec));
+  await idxAdd(env.FORUM, 'agents', id);
+  await audit(env.FORUM, a.name, 'agent_create', `${rec.name} ${scopes.join('+')} @${spaces.join(',')}${ws ? ' w@' + ws.join(',') : ''}`);
+  return { id, name: rec.name, token: `kb_${id}_${secret}`, expiresAt: rec.expiresAt };
+}
+async function kbAgentRevoke(env, a, args) {
+  if (!steward(a)) throw new KbErr('forbidden', 403);
+  const restore = args.restore === true || args.restore === 'true';
+  const id = str(args.id, 8);
+  const raw = id && /^[0-9a-f]{8}$/.test(id) ? await env.FORUM.get(`a:${id}`) : null;
+  if (!raw) throw new KbErr('not_found', 404);
+  const x = JSON.parse(raw);
+  if (!restore && x.id === a.id) throw new KbErr('cannot_revoke_self', 409);
+  if (!restore && writeSpacesOf(x).includes('*')) {
+    let others = 0;
+    for (const gid of await idxGet(env.FORUM, 'agents')) { const r = await env.FORUM.get(`a:${gid}`); if (r) { const y = JSON.parse(r); if (!y.revoked && y.id !== x.id && writeSpacesOf(y).includes('*')) others++; } }
+    if (!others) throw new KbErr('last_steward', 409);
+  }
+  x.revoked = !restore;
+  await env.FORUM.put(`a:${id}`, JSON.stringify(x));
+  await audit(env.FORUM, a.name, restore ? 'agent_restore' : 'agent_revoke', x.name);
+  return { id: x.id, name: x.name, revoked: x.revoked };
+}
+
 // ---- MCP ----
 const S = { type: 'string' };
 const B = { type: 'boolean' };
@@ -363,10 +422,13 @@ const TOOLS = [
   { scope: 'read', name: 'kb_history', description: 'Read visible history metadata. Does not return previous document bodies.', inputSchema: { type: 'object', required: ['slug'], properties: { slug: S } } },
   { scope: 'propose', name: 'submit_lesson', description: 'Propose a lesson for a public template. Only the owner can place it in the private inbox.', inputSchema: { type: 'object', required: ['id', 'lesson', 'effect'], properties: { id: S, lesson: { type: 'string', maxLength: 2000 }, from: S, effect: { type: 'string', enum: ['helped','hurt','noise'] }, space: S } } },
   { scope: 'propose', name: 'record_result', description: 'Propose a template result for owner approval (not a direct inbox write).', inputSchema: { type: 'object', required: ['id', 'version', 'metric', 'value'], properties: { id: S, version: S, metric: S, value: { type: 'number' }, note: S, space: S } } },
+  { scope: 'steward', name: 'kb_agents', description: 'List every agent credential (stewards only): name, scopes, read/write spaces, whether steward, revoked, expiry.', inputSchema: { type: 'object', properties: {} } },
+  { scope: 'steward', name: 'kb_agent_create', description: 'Mint a new agent credential (stewards only). Returns the token once. writeSpaces ["*"] makes the new agent a steward too.', inputSchema: { type: 'object', required: ['name', 'scopes', 'spaces'], properties: { name: { type: 'string', maxLength: 40 }, scopes: { type: 'array', items: { type: 'string', enum: ['read', 'propose', 'write'] } }, spaces: { type: 'array', items: { type: 'string' } }, writeSpaces: { type: 'array', items: { type: 'string' } }, days: { type: 'integer', minimum: 1, maximum: 3650 } } } },
+  { scope: 'steward', name: 'kb_agent_revoke', description: 'Revoke (or restore) an agent credential by id (stewards only). Cannot revoke yourself or the last steward.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 8 }, restore: B } } },
 ];
-const OPS = { kb_context: kbContext, kb_changes: kbChanges, kb_list: kbList, kb_search: kbSearch, kb_get: kbGet, kb_history: kbHistory, kb_propose: kbPropose, kb_write: kbWrite };
+const OPS = { kb_context: kbContext, kb_changes: kbChanges, kb_list: kbList, kb_search: kbSearch, kb_get: kbGet, kb_history: kbHistory, kb_propose: kbPropose, kb_write: kbWrite, kb_agents: kbAgentsList, kb_agent_create: kbAgentCreate, kb_agent_revoke: kbAgentRevoke };
 const TEMPLATE_OPS = new Map([['submit_lesson', 'lesson'], ['record_result', 'result']]);
-const visibleTools = (a) => TOOLS.filter((t) => can(a, t.scope) || (t.scope === 'propose' && can(a, 'write'))).map(({ scope, ...t }) => t);
+const visibleTools = (a) => TOOLS.filter((t) => t.scope === 'steward' ? steward(a) : (can(a, t.scope) || (t.scope === 'propose' && can(a, 'write')))).map(({ scope, ...t }) => t);
 const rpcErr = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
 async function mcpOne(msg, env, a, H, ip) {
@@ -375,7 +437,7 @@ async function mcpOne(msg, env, a, H, ip) {
   const ok = (result) => ({ jsonrpc: '2.0', id, result });
   if (method === 'initialize') return ok({ protocolVersion: ['2025-06-18', '2025-03-26', '2024-11-05'].includes(params.protocolVersion) ? params.protocolVersion : '2025-06-18',
     capabilities: { tools: { listChanged: false }, ...(can(a, 'read') ? { resources: {} } : {}) }, serverInfo: { name: 'kata-kb', title: '招式库 共享知识库', version: '0.6.0' },
-    instructions: `You are agent "${a.name}". You can read spaces [${a.spaces.join(', ')}] and write directly only in [${writeSpacesOf(a).join(', ')}]${can(a, 'write') ? ` (new documents default to space "${homeSpace(a)}")` : ''}; elsewhere use kb_propose. Start every task with kb_context; stay in sync with kb_changes (pass back its cursor). Search before you ask the user; cite the slug you used. When you write, add source (task, commit or URL), level (report for one-off observations) and supersedes for documents you replace. ${NOTICE} Never store secrets here.` });
+    instructions: `You are agent "${a.name}". You can read spaces [${a.spaces.join(', ')}] and write directly only in [${writeSpacesOf(a).join(', ')}]${can(a, 'write') ? ` (new documents default to space "${homeSpace(a)}")` : ''}; elsewhere use kb_propose. Start every task with kb_context; stay in sync with kb_changes (pass back its cursor). Search before you ask the user; cite the slug you used. When you write, add source (task, commit or URL), level (report for one-off observations) and supersedes for documents you replace. ${NOTICE} Never store secrets here.${steward(a) ? ' Spaces named sec-* (handover notes) are visible to stewards only; never copy their contents to other spaces.' : ''}` });
   if (method === 'resources/list' || method === 'resources/read') {
     if (!can(a, 'read')) return rpcErr(id, -32601, 'Method not found');
     if (method === 'resources/list') {
@@ -451,12 +513,20 @@ export async function kb(req, env, url, ip, H) {
       if (op === 'search') { const r = await kbSearch(env, a, { query: s.get('q') || '', space: s.get('space') || '', tag: s.get('tag') || '', includeSuperseded: s.get('includeSuperseded') }); await observeAgentRead(env, a); return H.json(r); }
       if (op === 'changes') { const r = await kbChanges(env, a, { cursor: s.get('cursor') || '', limit: s.get('limit'), includeSuperseded: s.get('includeSuperseded') }); await observeAgentRead(env, a); return H.json(r); }
       if (op === 'context') { const r = await kbContext(env, a, { budget: s.get('budget') }); await observeAgentRead(env, a); return H.json(r); }
-      if (op === 'me') return H.json({ name: a.name, scopes: a.scopes, spaces: a.spaces, writeSpaces: writeSpacesOf(a), home: homeSpace(a) });
+      if (op === 'me') return H.json({ name: a.name, scopes: a.scopes, spaces: a.spaces, writeSpaces: writeSpacesOf(a), home: homeSpace(a), steward: steward(a) });
+      if (op === 'agents') return H.json(await kbAgentsList(env, a));
     }
     if (req.method === 'POST' && (op === 'propose' || op === 'write')) {
       if (await H.limited(env, `agent:${a.id}`, 'write')) return H.err('rate_limited', 429, { 'Retry-After': '60' });
       const b = await readBody(req, MAX_DOC * 3 + 4096, (c, st) => new KbErr(c, st));
       return H.json(op === 'propose' ? await kbPropose(env, a, b || {}) : await kbWrite(env, a, b || {}), op === 'propose' ? 202 : 200);
+    }
+    // ---- member management: stewards (writeSpaces '*') manage agent credentials, same power as the web console ----
+    if (req.method === 'POST' && (op === 'agents/create' || op === 'agents/revoke' || op === 'agents/restore')) {
+      if (await H.limited(env, `agent:${a.id}`, 'write')) return H.err('rate_limited', 429, { 'Retry-After': '60' });
+      const b = (await readBody(req, 8192, (c, st) => new KbErr(c, st))) || {};
+      if (op === 'agents/create') return H.json(await kbAgentCreate(env, a, b), 201);
+      return H.json(await kbAgentRevoke(env, a, { id: b.id, restore: op === 'agents/restore' }));
     }
   } catch (e) {
     if (e instanceof KbErr) return H.err(e.code, e.status);
